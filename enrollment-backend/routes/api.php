@@ -29,6 +29,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\ManagementController;
 use App\Http\Controllers\HistoricalTermPaymentController;
 use App\Http\Controllers\SectionGapController;
+use App\Http\Controllers\DailyCollectionController;
 /*
 |--------------------------------------------------------------------------
 | API Routes
@@ -217,7 +218,10 @@ Route::middleware(['auth:sanctum', 'confine'])->group(function () {
     // Payment routes
     Route::apiResource('payments', PaymentController::class);
     Route::get('/students/{student_id}/payment', [PaymentController::class, 'getPaymentByStudent']);
-    Route::get('/term-payments/by-date', [PaymentController::class, 'getPaymentsByDate']);
+    // Daily collections: term payments and INC receipts for one day, plus the
+    // deposit recorded against it.
+    Route::get('/term-payments/by-date', [DailyCollectionController::class, 'index']);
+    Route::post('/term-payments/daily-deposit', [DailyCollectionController::class, 'storeDeposit']);
 
     // Section routes
     Route::apiResource('sections', SectionController::class);

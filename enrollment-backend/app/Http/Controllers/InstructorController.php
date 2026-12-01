@@ -256,6 +256,12 @@ class InstructorController extends Controller
                     'courseName' => $student->course->course_name ?? 'N/A',
                     'section' => $sectionName,
                     'section_id' => $schedule->section_id,
+                    // Carried on every student, not just the ones recovered
+                    // from past grades below: a subject taught year after year
+                    // holds several intakes at once, and without the term on
+                    // the row nothing downstream can tell them apart.
+                    'school_year' => $student->school_year,
+                    'semester' => $student->semester,
                     'grades' => Grade::payloadFor($grade),
                 ];
             }

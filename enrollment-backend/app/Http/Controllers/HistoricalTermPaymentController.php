@@ -25,6 +25,18 @@ class HistoricalTermPaymentController extends Controller
     private const MAX_EXPORT = 5000;
 
     /**
+     * What is still owed on a term.
+     *
+     * Floored at zero: an over-payment on a 2015 ledger line is a rounding
+     * artefact or a mistyped figure, not a credit anyone can claim today, and
+     * a negative balance would read as money the school owes a student.
+     */
+    private static function balanceOf($tuition, $paid): float
+    {
+        return round(max(0, (float) $tuition - (float) $paid), 2);
+    }
+
+    /**
      * The archive, a page at a time.
      *
      * Never returns the whole table: this grows by thousands of rows a sitting
@@ -86,8 +98,8 @@ class HistoricalTermPaymentController extends Controller
             'entries.*.course' => ['required', 'string', 'max:255'],
             'entries.*.school_year' => ['required', 'string', 'max:20'],
             'entries.*.semester' => ['required', 'string', 'max:40'],
+            'entries.*.tuition_fee' => ['required', 'numeric', 'min:0', 'max:9999999999'],
             'entries.*.paid_amount' => ['required', 'numeric', 'min:0', 'max:9999999999'],
-            'entries.*.balance' => ['required', 'numeric', 'min:0', 'max:9999999999'],
         ], [
             'entries.max' => 'Save in batches of ' . self::MAX_BATCH . ' or fewer.',
         ]);
@@ -100,8 +112,11 @@ class HistoricalTermPaymentController extends Controller
             'course' => trim($entry['course']),
             'school_year' => trim($entry['school_year']),
             'semester' => trim($entry['semester']),
+            'tuition_fee' => round((float) $entry['tuition_fee'], 2),
             'paid_amount' => round((float) $entry['paid_amount'], 2),
-            'balance' => round((float) $entry['balance'], 2),
+            // Derived here, never taken from the client: the balance is a fact
+            // about the other two numbers, so there is one place it can be wrong.
+            'balance' => self::balanceOf($entry['tuition_fee'], $entry['paid_amount']),
             'recorded_by' => $userId,
             'created_at' => $now,
             'updated_at' => $now,
@@ -160,7 +175,7 @@ class HistoricalTermPaymentController extends Controller
             ->orderBy('school_year')
             ->orderBy('semester')
             ->orderBy('student_name')
-            ->get(['id', 'student_name', 'course', 'school_year', 'semester', 'paid_amount', 'balance']);
+            ->get(['id', 'student_name', 'course', 'school_year', 'semester', 'tuition_fee', 'paid_amount', 'balance']);
 
         return response()->json(['success' => true, 'data' => $rows]);
     }
@@ -173,8 +188,8 @@ class HistoricalTermPaymentController extends Controller
             'course' => ['required', 'string', 'max:255'],
             'school_year' => ['required', 'string', 'max:20'],
             'semester' => ['required', 'string', 'max:40'],
+            'tuition_fee' => ['required', 'numeric', 'min:0', 'max:9999999999'],
             'paid_amount' => ['required', 'numeric', 'min:0', 'max:9999999999'],
-            'balance' => ['required', 'numeric', 'min:0', 'max:9999999999'],
         ]);
 
         $historicalTermPayment->update([
@@ -182,8 +197,9 @@ class HistoricalTermPaymentController extends Controller
             'course' => trim($validated['course']),
             'school_year' => trim($validated['school_year']),
             'semester' => trim($validated['semester']),
+            'tuition_fee' => round((float) $validated['tuition_fee'], 2),
             'paid_amount' => round((float) $validated['paid_amount'], 2),
-            'balance' => round((float) $validated['balance'], 2),
+            'balance' => self::balanceOf($validated['tuition_fee'], $validated['paid_amount']),
         ]);
 
         return response()->json([

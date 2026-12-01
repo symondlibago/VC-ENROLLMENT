@@ -1258,13 +1258,26 @@ export const paymentAPI = {
     }
   },
 
-  // Daily collections — all term payments made on a specific date (YYYY-MM-DD)
+  // Daily collections — term payments AND INC receipts taken on a date
+  // (YYYY-MM-DD), in O.R. order, plus the deposit recorded against that day.
   getByDate: async (date) => {
     try {
       const response = await api.get('/term-payments/by-date', { params: { date } });
       return response.data;
     } catch (error) {
       throw error.response?.data || { success: false, message: 'Failed to fetch daily collections' };
+    }
+  },
+
+  // What was banked for that day's takings. One record per day, replaced.
+  saveDailyDeposit: async ({ date, amount_deposited, deposited_date }) => {
+    try {
+      const response = await api.post('/term-payments/daily-deposit', {
+        date, amount_deposited, deposited_date,
+      });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to save the deposit' };
     }
   },
 };

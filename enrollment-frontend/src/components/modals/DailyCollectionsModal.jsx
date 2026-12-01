@@ -1,8 +1,26 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, CalendarDays, ChevronLeft, ChevronRight, Wallet, Users, Loader2 } from 'lucide-react';
+import {
+  X, CalendarDays, ChevronLeft, ChevronRight, Wallet, Users, Loader2,
+  FileText, Sheet, Check, Globe,
+} from 'lucide-react';
 import { paymentAPI } from '../../services/api';
 import CustomCalendar from '../layout/CustomCalendar';
+import { buildDailyCollectionsPdf, buildDailyCollectionsWorkbook } from '@/lib/dailyCollectionsExport';
+
+/**
+ * One day at the cashier's window.
+ *
+ * The list is every receipt written that day — term payments and INC
+ * clearances alike — in O.R. order, with the lettered receipts of online
+ * payments after the numbered run so the sequence reads unbroken and a
+ * missing O.R. shows up as a gap rather than hiding behind a sort.
+ *
+ * The deposit is typed here, against the day it belongs to, and saved as it is
+ * entered. It is part of the record, not part of the export: the same report
+ * run twice says the same thing, and a month later the day still knows what
+ * was banked against it.
+ */
 
 // ₱ currency formatter
 const peso = (n) =>
@@ -39,12 +57,24 @@ const usToISO = (us) => {
   return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
 };
 
+/** A receipt filed under a word rather than a number — an online payment. */
+const isLettered = (or) => {
+  const text = String(or ?? '').trim();
+  return text === '' || /[A-Za-z]/.test(text) || !/\d/.test(text);
+};
+
 const DailyCollectionsModal = ({ isOpen, onClose }) => {
   const [date, setDate] = useState(todayStr());
   const [rows, setRows] = useState([]);
   const [grandTotal, setGrandTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const [deposit, setDeposit] = useState({ amount: '', date: '' });
+  const [depositState, setDepositState] = useState('idle'); // idle | saving | saved
+  const [exporting, setExporting] = useState(null); // 'pdf' | 'xlsx'
+
+  const savedTimer = useRef(null);
 
   const fetchData = useCallback(async (d) => {
     setLoading(true);
@@ -54,17 +84,24 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
       if (res.success) {
         setRows(res.data.payments || []);
         setGrandTotal(res.data.grand_total || 0);
+        setDeposit({
+          amount: res.data.deposit?.amount_deposited ?? '',
+          date: res.data.deposit?.deposited_date ?? '',
+        });
       } else {
         setError(res.message || 'Failed to load collections.');
         setRows([]);
         setGrandTotal(0);
+        setDeposit({ amount: '', date: '' });
       }
     } catch (e) {
       setError(e.message || 'Failed to load collections.');
       setRows([]);
       setGrandTotal(0);
+      setDeposit({ amount: '', date: '' });
     } finally {
       setLoading(false);
+      setDepositState('idle');
     }
   }, []);
 
@@ -78,6 +115,60 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
     if (isOpen) fetchData(date);
   }, [isOpen, date, fetchData]);
 
+  useEffect(() => () => clearTimeout(savedTimer.current), []);
+
+  /** Write the deposit against this day. Called on blur and on date pick. */
+  const saveDeposit = useCallback(async (next) => {
+    setDepositState('saving');
+    try {
+      await paymentAPI.saveDailyDeposit({
+        date,
+        amount_deposited: next.amount === '' ? 0 : Number(next.amount),
+        deposited_date: next.date || null,
+      });
+      setDepositState('saved');
+      clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setDepositState('idle'), 1800);
+    } catch {
+      // Nothing is lost — the figures stay on screen and go out with the
+      // export either way; only the record of them failed to write.
+      setDepositState('idle');
+    }
+  }, [date]);
+
+  // Where the numbered run ends and the online payments begin.
+  const firstLettered = useMemo(
+    () => rows.findIndex((r) => isLettered(r.or_number)),
+    [rows],
+  );
+
+  const exportPdf = async () => {
+    setExporting('pdf');
+    try {
+      const doc = await buildDailyCollectionsPdf({
+        date, rows, grandTotal,
+        deposit: { amount: deposit.amount === '' ? null : Number(deposit.amount), date: deposit.date },
+      });
+      doc.save(`daily-collections-${date}.pdf`);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const exportExcel = async () => {
+    setExporting('xlsx');
+    try {
+      await buildDailyCollectionsWorkbook({
+        date, rows, grandTotal,
+        deposit: { amount: deposit.amount === '' ? null : Number(deposit.amount), date: deposit.date },
+      });
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const canExport = !loading && !error && rows.length > 0;
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -88,7 +179,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
             exit={{ opacity: 0, y: 20, scale: 0.98 }}
             transition={{ duration: 0.2 }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col"
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col"
           >
             {/* Header */}
             <div className="bg-(--dominant-red) text-white px-6 py-5 flex items-start justify-between shrink-0 rounded-t-2xl">
@@ -110,38 +201,117 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
               </button>
             </div>
 
-            {/* Date controls */}
-            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/70 shrink-0">
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  onClick={() => setDate((d) => shiftDay(d, -1))}
-                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 shadow-sm cursor-pointer"
-                  title="Previous day"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+            {/* Which day, and what was banked for it — one strip, because
+                they are read and set together. */}
+            <div className="px-6 py-3.5 border-b border-gray-100 bg-gray-50/70 shrink-0">
+              <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                    Collection day
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setDate((d) => shiftDay(d, -1))}
+                      className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 shadow-sm cursor-pointer"
+                      title="Previous day"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
 
-                <CustomCalendar
-                  value={isoToUS(date)}
-                  onChange={(us) => setDate(us ? usToISO(us) : todayStr())}
-                  className="w-56"
-                />
+                    <CustomCalendar
+                      value={isoToUS(date)}
+                      onChange={(us) => setDate(us ? usToISO(us) : todayStr())}
+                      className="w-52"
+                    />
 
-                <button
-                  onClick={() => setDate((d) => shiftDay(d, 1))}
-                  disabled={date >= todayStr()}
-                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 shadow-sm disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                  title="Next day"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+                    <button
+                      onClick={() => setDate((d) => shiftDay(d, 1))}
+                      disabled={date >= todayStr()}
+                      className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 shadow-sm disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                      title="Next day"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
 
-                <span className="ml-auto text-sm text-gray-500">{prettyDate(date)}</span>
+                <span className="hidden lg:block w-px h-9 bg-gray-200 mb-0.5" />
+
+                <div className="w-44">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                    Amount deposited
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">₱</span>
+                    <input
+                      type="number" step="0.01" min="0" inputMode="decimal"
+                      value={deposit.amount}
+                      onChange={(e) => setDeposit((d) => ({ ...d, amount: e.target.value }))}
+                      onBlur={() => saveDeposit(deposit)}
+                      placeholder="0.00"
+                      className="w-full h-9 pl-7 pr-3 text-sm text-right tabular-nums border border-gray-200 rounded-lg
+                        bg-white focus:border-(--dominant-red) focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="w-52">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                    Deposited date
+                  </label>
+                  <CustomCalendar
+                    value={deposit.date ? isoToUS(deposit.date) : ''}
+                    onChange={(us) => {
+                      const next = { ...deposit, date: us ? usToISO(us) : '' };
+                      setDeposit(next);
+                      saveDeposit(next);
+                    }}
+                    placeholder="Select date"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="h-9 flex items-center">
+                  <AnimatePresence mode="wait">
+                    {depositState !== 'idle' && (
+                      <motion.span
+                        key={depositState}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="text-xs text-gray-500 flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        {depositState === 'saving'
+                          ? <><Loader2 className="w-3.5 h-3.5 animate-spin" />Saving…</>
+                          : <><Check className="w-3.5 h-3.5 text-green-600" />Saved</>}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                <div className="ml-auto text-right">
+                  {/* Collected against banked — the check this page exists for */}
+                  {deposit.amount !== '' && !loading ? (() => {
+                    const gap = Number(grandTotal || 0) - Number(deposit.amount || 0);
+                    return (
+                      <>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                          Collected − deposited
+                        </p>
+                        <p className={`text-sm font-bold tabular-nums leading-tight ${gap === 0 ? 'text-green-700' : 'text-red-700'}`}>
+                          {gap === 0 ? 'Balanced' : `${peso(Math.abs(gap))} ${gap > 0 ? 'short' : 'over'}`}
+                        </p>
+                      </>
+                    );
+                  })() : (
+                    <p className="text-sm text-gray-500 pb-2">{prettyDate(date)}</p>
+                  )}
+                </div>
               </div>
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto min-h-[360px]">
+            <div className="flex-1 overflow-y-auto min-h-[300px]">
               {loading ? (
                 <div className="flex flex-col items-center justify-center py-20 text-gray-400">
                   <Loader2 className="w-8 h-8 animate-spin mb-3" />
@@ -161,42 +331,91 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                     <tr className="text-left text-gray-500">
                       <th className="px-6 py-3 font-semibold w-10">#</th>
                       <th className="px-3 py-3 font-semibold">Student Name</th>
-                      <th className="px-3 py-3 font-semibold">Course</th>
-                      <th className="px-3 py-3 font-semibold">O.R. No.</th>
-                      <th className="px-6 py-3 font-semibold text-right">Amount</th>
+                      <th className="px-3 py-3 font-semibold w-24">Course</th>
+                      <th className="px-3 py-3 font-semibold">Particulars</th>
+                      <th className="px-3 py-3 font-semibold w-28">O.R. No.</th>
+                      <th className="px-6 py-3 font-semibold text-right w-36">Amount</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((r, i) => (
-                      <tr key={r.id} className="border-t border-gray-50 hover:bg-(--whitish-pink)/50 transition-colors">
-                        <td className="px-6 py-3 text-gray-400">{i + 1}</td>
-                        <td className="px-3 py-3">
-                          <div className="font-semibold text-gray-800 uppercase">{r.name}</div>
-                          {r.student_id_number && (
-                            <div className="text-xs text-gray-400 font-mono">{r.student_id_number}</div>
-                          )}
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className="inline-flex items-center rounded-md bg-(--whitish-pink) text-(--dominant-red) font-semibold px-2 py-0.5 text-xs">
-                            {r.course_code}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 text-gray-600 font-mono">{r.or_number || '—'}</td>
-                        <td className="px-6 py-3 text-right font-bold text-gray-800 whitespace-nowrap">{peso(r.amount)}</td>
-                      </tr>
+                      <React.Fragment key={r.id}>
+                        {i === firstLettered && i > 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-6 pt-4 pb-1">
+                              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                                <Globe className="w-3.5 h-3.5" />
+                                Online payments — no O.R. number in the sequence
+                                <span className="flex-1 h-px bg-gray-200" />
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        <tr className="border-t border-gray-50 hover:bg-(--whitish-pink)/50 transition-colors">
+                          <td className="px-6 py-3 text-gray-400">{i + 1}</td>
+                          <td className="px-3 py-3">
+                            <div className="font-semibold text-gray-800 uppercase">{r.name}</div>
+                            {r.student_id_number && (
+                              <div className="text-xs text-gray-400 font-mono">{r.student_id_number}</div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            {/* Credential and fabric receipts carry the course
+                                as free text, so this is not always a code. */}
+                            <span
+                              className="inline-flex items-center max-w-full rounded-md bg-(--whitish-pink) text-(--dominant-red)
+                                font-semibold px-2 py-0.5 text-xs truncate"
+                              title={r.course_code}
+                            >
+                              {r.course_code}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-gray-600">{r.particulars || '—'}</td>
+                          <td className="px-3 py-3 text-gray-600 font-mono">{r.or_number || '—'}</td>
+                          <td className="px-6 py-3 text-right font-bold text-gray-800 whitespace-nowrap">{peso(r.amount)}</td>
+                        </tr>
+                      </React.Fragment>
                     ))}
                   </tbody>
                 </table>
               )}
             </div>
 
-            {/* Footer: grand total */}
-            <div className="border-t border-gray-100 bg-white px-6 py-4 flex items-center justify-between shrink-0 rounded-b-2xl">
+            {/* Footer: exports + grand total */}
+            <div className="border-t border-gray-100 bg-white px-6 py-4 flex flex-wrap items-center justify-between gap-4 shrink-0 rounded-b-2xl">
               <div className="flex items-center gap-2 text-gray-500 text-sm">
                 <Users className="w-4 h-4" />
                 {rows.length} payment{rows.length === 1 ? '' : 's'}
               </div>
+
               <div className="flex items-center gap-3">
+                <button
+                  onClick={exportPdf}
+                  disabled={!canExport || exporting !== null}
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-gray-200 bg-white text-sm
+                    font-medium text-gray-700 hover:border-(--dominant-red) hover:text-(--dominant-red)
+                    disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  {exporting === 'pdf'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : <FileText className="w-4 h-4" />}
+                  PDF
+                </button>
+                <button
+                  onClick={exportExcel}
+                  disabled={!canExport || exporting !== null}
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-gray-200 bg-white text-sm
+                    font-medium text-gray-700 hover:border-green-700 hover:text-green-700
+                    disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  {exporting === 'xlsx'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : <Sheet className="w-4 h-4" />}
+                  Excel
+                </button>
+
+                <span className="w-px h-7 bg-gray-200" />
+
                 <span className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Grand Total</span>
                 <span className="text-2xl font-extrabold text-(--dominant-red)">{peso(grandTotal)}</span>
               </div>

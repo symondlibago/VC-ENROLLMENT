@@ -71,6 +71,7 @@ export const buildHistoricalPaymentsPdf = async ({ rows, scopeLabel }) => {
   doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(...INK);
   doc.text(
     `${rows.length.toLocaleString()} ${rows.length === 1 ? 'entry' : 'entries'}`
+    + `     Tuition ${peso(sum(rows, 'tuition_fee'))}`
     + `     Paid ${peso(sum(rows, 'paid_amount'))}`
     + `     Balance ${peso(sum(rows, 'balance'))}`,
     14, 38,
@@ -84,6 +85,7 @@ export const buildHistoricalPaymentsPdf = async ({ rows, scopeLabel }) => {
       i + 1,
       (r.student_name || '').toUpperCase(),
       r.course || '',
+      peso(r.tuition_fee),
       peso(r.paid_amount),
       peso(r.balance),
     ]);
@@ -91,6 +93,7 @@ export const buildHistoricalPaymentsPdf = async ({ rows, scopeLabel }) => {
     // The term's own subtotal, so each section stands on its own
     body.push([
       '', 'TOTAL', '',
+      peso(sum(group.rows, 'tuition_fee')),
       peso(sum(group.rows, 'paid_amount')),
       peso(sum(group.rows, 'balance')),
     ]);
@@ -99,19 +102,20 @@ export const buildHistoricalPaymentsPdf = async ({ rows, scopeLabel }) => {
       startY: index === 0 ? cursor : cursor + 4,
       head: [[
         { content: `${group.school_year}  ·  ${group.semester}`, colSpan: 3 },
-        { content: `${group.rows.length} ${group.rows.length === 1 ? 'entry' : 'entries'}`, colSpan: 2 },
-      ], ['#', 'Student Name', 'Course', 'Paid', 'Balance']],
+        { content: `${group.rows.length} ${group.rows.length === 1 ? 'entry' : 'entries'}`, colSpan: 3 },
+      ], ['#', 'Student Name', 'Course', 'Tuition', 'Paid', 'Balance']],
       body,
       theme: 'grid',
       styles: { fontSize: 8, cellPadding: 1.6, textColor: INK, lineColor: [229, 231, 235], lineWidth: 0.1 },
       headStyles: { fillColor: RED, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
       alternateRowStyles: { fillColor: [250, 250, 251] },
       columnStyles: {
-        0: { cellWidth: 10, halign: 'right', textColor: SOFT },
-        1: { cellWidth: 62 },
-        2: { cellWidth: 34 },
-        3: { cellWidth: 36, halign: 'right' },
-        4: { cellWidth: 36, halign: 'right' },
+        0: { cellWidth: 9, halign: 'right', textColor: SOFT },
+        1: { cellWidth: 54 },
+        2: { cellWidth: 26 },
+        3: { cellWidth: 31, halign: 'right' },
+        4: { cellWidth: 31, halign: 'right' },
+        5: { cellWidth: 31, halign: 'right' },
       },
       // The last row is the subtotal, not a student
       didParseCell: (data) => {

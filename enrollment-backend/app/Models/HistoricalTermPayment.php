@@ -20,12 +20,14 @@ class HistoricalTermPayment extends Model
         'course',
         'school_year',
         'semester',
+        'tuition_fee',
         'paid_amount',
         'balance',
         'recorded_by',
     ];
 
     protected $casts = [
+        'tuition_fee' => 'decimal:2',
         'paid_amount' => 'decimal:2',
         'balance' => 'decimal:2',
     ];

@@ -38,8 +38,8 @@ const SEMESTERS = ['1st Semester', '2nd Semester', 'Summer'];
 const AUTO_SAVE_AT = 5;
 const PER_PAGE = 25;
 
-/** Entry · Name · Course · Paid · Balance · actions */
-const GRID = 'grid grid-cols-[2rem_minmax(0,1fr)_10rem_8rem_8rem_4.5rem] gap-3 items-center';
+/** Entry · Name · Course · Tuition · Paid · Balance · actions */
+const GRID = 'grid grid-cols-[2rem_minmax(0,1fr)_9rem_7.5rem_7.5rem_7.5rem_4.5rem] gap-3 items-center';
 
 const SCHOOL_YEARS = (() => {
   const end = new Date().getFullYear() + 1;
@@ -52,13 +52,27 @@ const peso = (n) => `₱${Number(n || 0).toLocaleString('en-PH', {
   minimumFractionDigits: 2, maximumFractionDigits: 2,
 })}`;
 
-const BLANK = { student_name: '', course: '', paid_amount: '', balance: '' };
+const BLANK = { student_name: '', course: '', tuition_fee: '', paid_amount: '' };
+
+const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v));
+
+/**
+ * What is still owed. Not a field anyone types — it is a fact about the other
+ * two, so it is computed here and again on the server, and the three figures
+ * cannot drift apart. Floored at zero for the same reason the server floors it.
+ */
+const balanceOf = (r) => {
+  const owed = num(r.tuition_fee);
+  const paid = num(r.paid_amount);
+  if (Number.isNaN(owed) || Number.isNaN(paid)) return null;
+  return Math.max(0, Math.round((owed - paid) * 100) / 100);
+};
 
 const isComplete = (r) => (
   String(r.student_name || '').trim() !== ''
   && String(r.course || '').trim() !== ''
-  && r.paid_amount !== '' && !Number.isNaN(Number(r.paid_amount))
-  && r.balance !== '' && !Number.isNaN(Number(r.balance))
+  && !Number.isNaN(num(r.tuition_fee))
+  && !Number.isNaN(num(r.paid_amount))
 );
 
 /**
@@ -154,9 +168,10 @@ const HistoricalPayments = () => {
   const queueBlocked = queue.length > 0 && !queue.every(isComplete);
 
   const totals = useMemo(() => queue.reduce((a, r) => ({
+    tuition: a.tuition + Number(r.tuition_fee || 0),
     paid: a.paid + Number(r.paid_amount || 0),
-    balance: a.balance + Number(r.balance || 0),
-  }), { paid: 0, balance: 0 }), [queue]);
+    balance: a.balance + (balanceOf(r) ?? 0),
+  }), { tuition: 0, paid: 0, balance: 0 }), [queue]);
 
   /** Write the queue out. Guarded so the auto-flush cannot double-fire. */
   const flush = useCallback(async (rows) => {
@@ -169,8 +184,8 @@ const HistoricalPayments = () => {
         course: r.course,
         school_year: schoolYear.trim(),
         semester,
+        tuition_fee: Number(r.tuition_fee),
         paid_amount: Number(r.paid_amount),
-        balance: Number(r.balance),
       })));
       // Only the rows that went are dropped — anything typed meanwhile stays.
       const sentKeys = new Set(rows.map((r) => r._key));
@@ -209,8 +224,8 @@ const HistoricalPayments = () => {
       _key: nextKey.current++,
       student_name: draft.student_name.trim(),
       course: draft.course.trim(),
+      tuition_fee: Number(draft.tuition_fee),
       paid_amount: Number(draft.paid_amount),
-      balance: Number(draft.balance),
     }]);
     // The course usually repeats down a ledger page, so it stays.
     setDraft({ ...BLANK, course: draft.course });
@@ -230,8 +245,8 @@ const HistoricalPayments = () => {
         course: editing.course,
         school_year: editing.school_year,
         semester: editing.semester,
+        tuition_fee: Number(editing.tuition_fee),
         paid_amount: Number(editing.paid_amount),
-        balance: Number(editing.balance),
       });
       setEditing(null);
       loadSaved();
@@ -476,6 +491,7 @@ const HistoricalPayments = () => {
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">#</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Student Name</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Course</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-right">Tuition Fee</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-right">Paid</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-right">Balance</span>
           <span />
@@ -503,20 +519,21 @@ const HistoricalPayments = () => {
           />
           <Input
             type="number" step="0.01" min="0" inputMode="decimal"
-            value={draft.paid_amount}
-            onChange={(e) => setDraft((d) => ({ ...d, paid_amount: e.target.value }))}
+            value={draft.tuition_fee}
+            onChange={(e) => setDraft((d) => ({ ...d, tuition_fee: e.target.value }))}
             onKeyDown={onDraftKey}
             placeholder="0.00"
             className="h-9 text-right tabular-nums bg-white"
           />
           <Input
             type="number" step="0.01" min="0" inputMode="decimal"
-            value={draft.balance}
-            onChange={(e) => setDraft((d) => ({ ...d, balance: e.target.value }))}
+            value={draft.paid_amount}
+            onChange={(e) => setDraft((d) => ({ ...d, paid_amount: e.target.value }))}
             onKeyDown={onDraftKey}
             placeholder="0.00"
             className="h-9 text-right tabular-nums bg-white"
           />
+          <DerivedBalance row={draft} className="h-9" />
           <Button
             onClick={addRow}
             disabled={!isComplete(draft)}
@@ -554,16 +571,17 @@ const HistoricalPayments = () => {
               />
               <Input
                 type="number" step="0.01" min="0"
-                value={row.paid_amount}
-                onChange={(e) => editQueued(row._key, 'paid_amount', e.target.value)}
+                value={row.tuition_fee}
+                onChange={(e) => editQueued(row._key, 'tuition_fee', e.target.value)}
                 className="h-8 text-right tabular-nums border-transparent hover:border-gray-200 focus:border-(--dominant-red) bg-transparent"
               />
               <Input
                 type="number" step="0.01" min="0"
-                value={row.balance}
-                onChange={(e) => editQueued(row._key, 'balance', e.target.value)}
+                value={row.paid_amount}
+                onChange={(e) => editQueued(row._key, 'paid_amount', e.target.value)}
                 className="h-8 text-right tabular-nums border-transparent hover:border-gray-200 focus:border-(--dominant-red) bg-transparent"
               />
+              <DerivedBalance row={row} className="h-8" />
               <button
                 onClick={() => setQueue((prev) => prev.filter((r) => r._key !== row._key))}
                 className="justify-self-center text-gray-300 hover:text-red-700 cursor-pointer"
@@ -602,6 +620,8 @@ const HistoricalPayments = () => {
           <div className="flex items-center gap-4">
             {queue.length > 0 && (
               <span className="text-xs text-gray-600 tabular-nums">
+                Tuition <strong className="text-gray-900">{peso(totals.tuition)}</strong>
+                <span className="mx-1.5 text-gray-300">·</span>
                 Paid <strong className="text-gray-900">{peso(totals.paid)}</strong>
                 <span className="mx-1.5 text-gray-300">·</span>
                 Balance <strong className="text-gray-900">{peso(totals.balance)}</strong>
@@ -649,6 +669,7 @@ const HistoricalPayments = () => {
           <span />
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Student Name</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Course</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-right">Tuition Fee</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-right">Paid</span>
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-right">Balance</span>
           <span />
@@ -681,16 +702,17 @@ const HistoricalPayments = () => {
               />
               <Input
                 type="number" step="0.01" min="0"
-                value={editing.paid_amount}
-                onChange={(e) => setEditing((d) => ({ ...d, paid_amount: e.target.value }))}
+                value={editing.tuition_fee}
+                onChange={(e) => setEditing((d) => ({ ...d, tuition_fee: e.target.value }))}
                 className="h-8 text-right tabular-nums bg-white"
               />
               <Input
                 type="number" step="0.01" min="0"
-                value={editing.balance}
-                onChange={(e) => setEditing((d) => ({ ...d, balance: e.target.value }))}
+                value={editing.paid_amount}
+                onChange={(e) => setEditing((d) => ({ ...d, paid_amount: e.target.value }))}
                 className="h-8 text-right tabular-nums bg-white"
               />
+              <DerivedBalance row={editing} className="h-8" />
               <div className="flex items-center gap-1 justify-self-center">
                 <button onClick={saveEdit} className="text-green-600 hover:text-green-800 cursor-pointer" title="Save">
                   <Check className="w-4 h-4" />
@@ -707,6 +729,7 @@ const HistoricalPayments = () => {
                 {row.student_name}
               </span>
               <span className="text-sm text-gray-600 truncate">{row.course}</span>
+              <span className="text-sm text-gray-900 text-right tabular-nums">{peso(row.tuition_fee)}</span>
               <span className="text-sm text-gray-900 text-right tabular-nums">{peso(row.paid_amount)}</span>
               <span className={`text-sm text-right tabular-nums ${Number(row.balance) > 0 ? 'text-red-700 font-medium' : 'text-gray-400'}`}>
                 {peso(row.balance)}
@@ -753,6 +776,27 @@ const HistoricalPayments = () => {
           </div>
         )}
       </div>
+    </div>
+  );
+};
+
+/**
+ * The balance, shown where the field used to be.
+ *
+ * Deliberately not an input: it is the one number on the line nobody should be
+ * able to contradict, and seeing it land as tuition and paid are typed is the
+ * check the clerk is doing anyway.
+ */
+const DerivedBalance = ({ row, className = '' }) => {
+  const value = balanceOf(row);
+
+  return (
+    <div
+      className={`flex items-center justify-end px-3 rounded-md bg-gray-50 border border-transparent
+        text-sm tabular-nums ${className} ${value > 0 ? 'text-red-700 font-semibold' : 'text-gray-400'}`}
+      title="Tuition fee minus paid"
+    >
+      {value === null ? <span className="text-gray-300">—</span> : peso(value)}
     </div>
   );
 };

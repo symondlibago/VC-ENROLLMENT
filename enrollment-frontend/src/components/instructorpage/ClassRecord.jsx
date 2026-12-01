@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, AlertTriangle, Trash2, X, Search } from "lucide-react";
 import ExcelJS from "exceljs";
@@ -117,7 +117,7 @@ async function fetchLogoBuffer(url) {
 }
 
 
-function buildSheet(ws, term, subjectLabel, sectionLabel, logoImageId, transmute = false) {
+function buildSheet(ws, term, subjectLabel, sectionLabel, logoImageId, transmute = false, yearLabel = "") {
   const { name: termName, categories, students } = term;
 
   const FIXED        = 2;
@@ -169,7 +169,10 @@ function buildSheet(ws, term, subjectLabel, sectionLabel, logoImageId, transmute
     [SCHOOL.hotline, fontStyle(P.gray700, false, 11)],
     ["",             fontStyle(P.gray700, false, 11)],
     [subjectLabel,   fontStyle(P.gray900, true,  12)],
-    [sectionLabel ? `Section: ${sectionLabel}` : "", fontStyle(P.gray700, false, 11)],
+    // Section and school year on one line: without the year two intakes of
+    // the same subject export as indistinguishable files.
+    [[sectionLabel && `Section: ${sectionLabel}`, yearLabel && `S.Y. ${yearLabel}`]
+      .filter(Boolean).join("   ·   "), fontStyle(P.gray700, false, 11)],
     [`${termName.toUpperCase()} TERM`, fontStyle(P.redDark, true, 11)],
   ];
   // Merge school header rows FIRST, then write values into master cells
@@ -412,7 +415,7 @@ function buildTransmutationSheet(ws) {
 }
 
 // ─── Build Grading Sheet 
-function buildGradingSheet(gs, terms, termNames, termMeta, subjectLabel, sectionLabel, logoImageId) {
+function buildGradingSheet(gs, terms, termNames, termMeta, subjectLabel, sectionLabel, logoImageId, yearLabel = "") {
   const COL_HDR = 8, DATA_GS = 9;
   const totalCols = 2 + terms.length + 2;
 
@@ -437,7 +440,8 @@ function buildGradingSheet(gs, terms, termNames, termMeta, subjectLabel, section
     [SCHOOL.hotline, fontStyle(P.gray700, false, 11)],
     ["",             fontStyle(P.gray700, false, 11)],
     [subjectLabel,   fontStyle(P.gray900, true,  12)],
-    [sectionLabel ? `Section: ${sectionLabel}` : "", fontStyle(P.gray700, false, 11)],
+    [[sectionLabel && `Section: ${sectionLabel}`, yearLabel && `S.Y. ${yearLabel}`]
+      .filter(Boolean).join("   ·   "), fontStyle(P.gray700, false, 11)],
     ["GRADING SHEET", fontStyle(P.redDark, true, 12)],
   ];
   // Merge school header rows FIRST, then write values
@@ -503,7 +507,7 @@ function buildGradingSheet(gs, terms, termNames, termMeta, subjectLabel, section
 }
 
 // ─── Export all terms
-async function exportAllTerms(terms, subjectLabel, sectionLabel, subjectCode, transmute = false) {
+async function exportAllTerms(terms, subjectLabel, sectionLabel, subjectCode, transmute = false, yearLabel = "") {
   const wb = new ExcelJS.Workbook();
   wb.creator = "ClassRecord";
   wb.created = new Date();
@@ -522,13 +526,13 @@ async function exportAllTerms(terms, subjectLabel, sectionLabel, subjectCode, tr
     const sheetName = term.name.replace(/[\\/*?[\]:]/g, "").slice(0, 31);
     termNames.push(sheetName);
     const ws   = wb.addWorksheet(sheetName);
-    const meta = buildSheet(ws, term, subjectLabel, sectionLabel, logoImageId, transmute);
+    const meta = buildSheet(ws, term, subjectLabel, sectionLabel, logoImageId, transmute, yearLabel);
     termMeta.push(meta);
   }
 
   // ── Grading sheet
   const gs = wb.addWorksheet("GRADING SHEET");
-  buildGradingSheet(gs, terms, termNames, termMeta, subjectLabel, sectionLabel, logoImageId);
+  buildGradingSheet(gs, terms, termNames, termMeta, subjectLabel, sectionLabel, logoImageId, yearLabel);
 
   // ── Transmutation table (DHT / SHS only) — the TRANSMUTED columns look it up
   if (transmute) {
@@ -538,7 +542,8 @@ async function exportAllTerms(terms, subjectLabel, sectionLabel, subjectCode, tr
   const buf      = await wb.xlsx.writeBuffer();
   const safeCode    = (subjectCode || subjectLabel).replace(/[\/*?[\]:]/g, "").trim();
   const safeSection = sectionLabel ? sectionLabel.replace(/[\/*?[\]:]/g, "").trim() : "";
-  const filename    = safeSection ? `${safeCode} - ${safeSection}` : safeCode || "class_record";
+  const safeYear    = yearLabel ? yearLabel.replace(/[\/*?[\]:]/g, "").trim() : "";
+  const filename    = [safeCode || "class_record", safeSection, safeYear].filter(Boolean).join(" - ");
   saveAs(
     new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
     `${filename}.xlsx`
@@ -1000,6 +1005,10 @@ export default function ClassRecord() {
   const [loadingRoster,     setLoadingRoster]     = useState(true);
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [selectedSection,   setSelectedSection]   = useState("All");
+  // A subject taught year after year carries several intakes at once. Without
+  // this the roster is every student who ever sat the subject, and the class
+  // record is built over people who left two years ago.
+  const [selectedYear,      setSelectedYear]      = useState("");
   const [terms, setTerms] = useState(() => {
     // Try to restore categories from sessionStorage (persists on refresh, gone on browser close)
     const saved = ssLoad();
@@ -1036,33 +1045,65 @@ export default function ClassRecord() {
     rosterData.map(s => ({ value: s.subject_id.toString(), label: `${s.subject_code} – ${s.descriptive_title}` }))
   , [rosterData]);
 
-  const sectionOptions = useMemo(() => {
-    const subj = rosterData.find(s => s.subject_id.toString() === selectedSubjectId);
-    if (!subj?.students) return [{ value: "All", label: "All Sections" }];
-    const unique = [...new Set(subj.students.map(s => s.section || "Unassigned"))].sort();
-    return [{ value: "All", label: "All Sections" }, ...unique.map(sec => ({ value: sec, label: sec }))];
-  }, [rosterData, selectedSubjectId]);
+  const yearOf = (s) => s.school_year || "Unspecified";
 
-  useEffect(() => { setSelectedSection("All"); }, [selectedSubjectId]);
+  /**
+   * Every school year present anywhere in the instructor's roster, newest
+   * first. Taken across all subjects rather than the selected one so that
+   * switching subject cannot silently move the term underneath you.
+   */
+  const yearOptions = useMemo(() => {
+    const years = [...new Set(rosterData.flatMap(s => (s.students || []).map(yearOf)))]
+      .sort().reverse();
+    return [...years.map(y => ({ value: y, label: y })), { value: "All", label: "All School Years" }];
+  }, [rosterData]);
 
-  const derivedStudents = useMemo(() => {
+  // Land on the newest term, which is the one being taught now. Only set when
+  // it has not been chosen, so a deliberate pick survives a roster refresh.
+  useEffect(() => {
+    if (!selectedYear && yearOptions.length > 1) setSelectedYear(yearOptions[0].value);
+  }, [yearOptions, selectedYear]);
+
+  /** The chosen subject's students, already narrowed to the chosen year. */
+  const yearStudents = useMemo(() => {
     const subj = rosterData.find(s => s.subject_id.toString() === selectedSubjectId);
     if (!subj?.students) return [];
-    let list = subj.students;
+    if (!selectedYear || selectedYear === "All") return subj.students;
+    return subj.students.filter(s => yearOf(s) === selectedYear);
+  }, [rosterData, selectedSubjectId, selectedYear]);
+
+  const sectionOptions = useMemo(() => {
+    const unique = [...new Set(yearStudents.map(s => s.section || "Unassigned"))].sort();
+    return [{ value: "All", label: "All Sections" }, ...unique.map(sec => ({ value: sec, label: sec }))];
+  }, [yearStudents]);
+
+  /** Years this subject does have people in, when the chosen one has none. */
+  const otherYearsForSubject = useMemo(() => {
+    if (!selectedSubjectId || selectedYear === "All" || yearStudents.length > 0) return [];
+    const subj = rosterData.find(s => s.subject_id.toString() === selectedSubjectId);
+    return [...new Set((subj?.students || []).map(yearOf))].sort().reverse();
+  }, [rosterData, selectedSubjectId, selectedYear, yearStudents]);
+
+  // A section belongs to a term, so changing either one invalidates the pick.
+  useEffect(() => { setSelectedSection("All"); }, [selectedSubjectId, selectedYear]);
+
+  const derivedStudents = useMemo(() => {
+    let list = yearStudents;
     if (selectedSection !== "All") list = list.filter(s => (s.section || "Unassigned") === selectedSection);
     list = [...list].sort((a, b) => {
       const sa = a.section || "Unassigned", sb = b.section || "Unassigned";
       return sa !== sb ? sa.localeCompare(sb) : a.name.localeCompare(b.name);
     });
     return list.map((s, i) => ({ id: s.id, no: i + 1, name: s.name?.toUpperCase() || "", program: s.courseCode || s.course || "", section: s.section || "Unassigned", scores: {} }));
-  }, [rosterData, selectedSubjectId, selectedSection]);
+  }, [yearStudents, selectedSection]);
 
-  // Which set of terms this class is marked on. Read from the raw roster
-  // because derivedStudents drops the year level.
-  const termPresets = useMemo(() => {
-    const subj = rosterData.find(s => s.subject_id.toString() === selectedSubjectId);
-    return isShsAny(subj?.students?.[0]?.year) ? SHS_TERMS : DEFAULT_TERMS;
-  }, [rosterData, selectedSubjectId]);
+  // Which set of terms this class is marked on. Read from the year-filtered
+  // roster because derivedStudents drops the year level — and because the
+  // intake being taught now decides this, not one that finished years ago.
+  const termPresets = useMemo(
+    () => (isShsAny(yearStudents[0]?.year) ? SHS_TERMS : DEFAULT_TERMS),
+    [yearStudents]
+  );
 
   /**
    * Put a Senior High class on its three terms once the roster says which it
@@ -1150,7 +1191,8 @@ export default function ClassRecord() {
       return showToast("Add categories with columns to at least one term first", "error");
     try {
       showToast("Preparing export…", "info");
-      await exportAllTerms(terms, currentSubjectLabel, currentSectionLabel, currentSubjectObj?.subject_code || "", shouldTransmute);
+      await exportAllTerms(terms, currentSubjectLabel, currentSectionLabel, currentSubjectObj?.subject_code || "", shouldTransmute,
+        selectedYear && selectedYear !== "All" ? selectedYear : "");
       showToast("Excel exported successfully ✓", "success");
     } catch (err) {
       console.error(err);
@@ -1195,6 +1237,9 @@ export default function ClassRecord() {
             <div style={{ marginTop: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ fontWeight: 700, fontSize: 14, color: P.gray900 }}>{currentSubjectLabel}</span>
               {currentSectionLabel && <span style={{ background: P.blue + "18", color: P.blue, fontWeight: 600, fontSize: 12, borderRadius: 20, padding: "2px 10px" }}>{currentSectionLabel}</span>}
+              {/* Which intake this record is for — the one thing that told
+                  these two classes apart was missing from the page. */}
+              {selectedYear && selectedYear !== "All" && <span style={{ background: P.red + "18", color: P.red, fontWeight: 600, fontSize: 12, borderRadius: 20, padding: "2px 10px" }}>{selectedYear}</span>}
               <span style={{ fontSize: 12, color: P.gray400 }}>• {derivedStudents.length} student{derivedStudents.length !== 1 ? "s" : ""}</span>
             </div>
           )}
@@ -1216,6 +1261,12 @@ export default function ClassRecord() {
                 placeholder="— Select a subject —" minWidth={340} searchable />
           }
         </div>
+        {yearOptions.length > 1 && (
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: P.gray600, textTransform: "uppercase", letterSpacing: .5, marginBottom: 6 }}>SCHOOL YEAR</div>
+            <MotionDropdown value={selectedYear} onChange={setSelectedYear} options={yearOptions} placeholder="School year" minWidth={180} />
+          </div>
+        )}
         {selectedSubjectId && (
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: P.gray600, textTransform: "uppercase", letterSpacing: .5, marginBottom: 6 }}>SECTION</div>
@@ -1223,6 +1274,29 @@ export default function ClassRecord() {
           </div>
         )}
       </div>
+
+      {/* An empty class under the chosen year is usually the filter doing its
+          job, not an error — say which years the subject does have, and offer
+          the one click that gets there. */}
+      {otherYearsForSubject.length > 0 && (
+        <div style={{ background: "#eff6ff", borderBottom: "1px solid #bfdbfe", padding: "9px 20px", fontSize: 12.5, color: "#1e40af", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span>ℹ️</span>
+          <span>
+            No one is enrolled in this subject for <strong>{selectedYear}</strong>. It has students in{" "}
+            {otherYearsForSubject.map((y, i) => (
+              <Fragment key={y}>
+                {i > 0 && (i === otherYearsForSubject.length - 1 ? " and " : ", ")}
+                <button
+                  onClick={() => setSelectedYear(y)}
+                  style={{ background: "none", border: "none", padding: 0, font: "inherit", fontWeight: 700, color: "#1d4ed8", textDecoration: "underline", cursor: "pointer" }}
+                >
+                  {y}
+                </button>
+              </Fragment>
+            ))}.
+          </span>
+        </div>
+      )}
 
       <div style={{ background: P.white, borderBottom: `1px solid ${P.gray200}`, padding: "0 16px", display: "flex", alignItems: "flex-end", overflowX: "auto" }}>
         {terms.map(t => (
