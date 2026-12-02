@@ -353,19 +353,23 @@ const UniformFabric = () => {
             </div>
 
             <div className="flex items-center gap-2 ml-auto">
+              {/* compact: a long date does not fit a filter this size, and
+                  these two sit side by side in a toolbar row. */}
               <CustomCalendar
+                compact
                 value={from}
                 onChange={(picked) => setFrom(toIsoDate(picked))}
                 placeholder="From"
-                className="w-44"
+                className="w-36"
                 triggerClassName="py-2 rounded-xl"
               />
               <span className="text-gray-400 text-sm">to</span>
               <CustomCalendar
+                compact
                 value={to}
                 onChange={(picked) => setTo(toIsoDate(picked))}
                 placeholder="To"
-                className="w-44"
+                className="w-36"
                 triggerClassName="py-2 rounded-xl"
               />
               {hasRange && (

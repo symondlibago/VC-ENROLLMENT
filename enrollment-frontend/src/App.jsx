@@ -24,6 +24,7 @@ import CredentialRequests from './components/pages/CredentialRequests';
 import UniformFabric from './components/pages/UniformFabric';
 import TermPayment from './components/pages/TermPayment';
 import HistoricalPayments from './components/pages/HistoricalPayments';
+import OtherCollections from './components/pages/OtherCollections';
 import Settings from './components/pages/Settings';
 import LandingPage from './components/auth/LandingPage';
 import LoginPage from './components/auth/LoginPage';
@@ -309,6 +310,7 @@ function App() {
         <Route path="/enrollment" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Enrollment /></motion.div>} />
         <Route path="/term-payment" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><TermPayment /></motion.div>} />
         <Route path="/historical-payments" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><HistoricalPayments /></motion.div>} />
+        <Route path="/other-collections" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><OtherCollections /></motion.div>} />
         <Route path="/addingdroppingsubjects" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><AddingDroppingSubjects /></motion.div>} />
         <Route path="/shiftee" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Shiftee /></motion.div>} />
         <Route path="/facultyadminstaff" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><FacultyAdminStaff /></motion.div>} />

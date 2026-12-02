@@ -14,6 +14,9 @@ const CustomCalendar = ({
   className = "",
   triggerClassName = "",
   disabled = false,
+  // "Dec 1, 2026" instead of "December 1, 2026", for a date that has to sit in
+  // a table cell or beside other fields rather than own a row.
+  compact = false,
   position = "below" // "above" or "below"
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -130,7 +133,9 @@ const CustomCalendar = ({
   const getFirstDayOfMonth = (date) => new Date(date.getFullYear(), date.getMonth(), 1).getDay();
 
   const formatDate = (date) => date ? date.toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '';
-  const formatDisplayDate = (date) => date ? date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : placeholder;
+  const formatDisplayDate = (date) => (date
+    ? date.toLocaleDateString('en-US', { year: 'numeric', month: compact ? 'short' : 'long', day: 'numeric' })
+    : placeholder);
 
   const handleDateSelect = (day) => {
     const newDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
@@ -403,18 +408,21 @@ const CustomCalendar = ({
         ref={triggerRef}
         type="button"
         disabled={disabled}
-        className={`w-full bg-linear-to-br from-gray-50 to-white border-2 border-gray-200 rounded-2xl py-3 px-4 text-left flex justify-between items-center ${
-          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-        } ${triggerClassName}`}
+        className={`w-full bg-linear-to-br from-gray-50 to-white border-2 border-gray-200 text-left flex justify-between items-center ${
+          compact ? 'rounded-md py-1 px-2 gap-1 text-sm' : 'rounded-2xl py-3 px-4'
+        } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${triggerClassName}`}
         onClick={() => !disabled && setIsOpen(!isOpen)}
         whileHover={!disabled ? { scale: 1.01 } : {}}
         whileTap={!disabled ? { scale: 0.99 } : {}}
       >
-        <span className={`font-semibold ${selectedDate ? 'text-gray-800' : 'text-gray-500'}`}>
+        {/* nowrap: "December 2, 2026" otherwise breaks onto two lines in any
+            trigger narrower than its longest month, which squeezes the row it
+            sits in rather than just being tight. */}
+        <span className={`font-semibold whitespace-nowrap ${selectedDate ? 'text-gray-800' : 'text-gray-500'}`}>
           {formatDisplayDate(selectedDate)}
         </span>
         <motion.div animate={{ rotate: isOpen ? 180 : 0 }} transition={{ duration: 0.3 }}>
-          <CalendarIcon className="w-5 h-5 text-red-500" />
+          <CalendarIcon className={`${compact ? 'w-4 h-4' : 'w-5 h-5'} text-red-500`} />
         </motion.div>
       </motion.button>
 

@@ -437,13 +437,7 @@ class CredentialRequestController extends Controller
         }
 
         $students = PreEnrolledStudent::with('course:id,course_code,course_name')
-            ->where(function ($query) use ($search) {
-                $query->where('student_id_number', 'like', "%{$search}%")
-                    ->orWhere('first_name', 'like', "%{$search}%")
-                    ->orWhere('last_name', 'like', "%{$search}%")
-                    ->orWhereRaw("CONCAT(first_name, ' ', last_name) like ?", ["%{$search}%"])
-                    ->orWhereRaw("CONCAT(last_name, ', ', first_name) like ?", ["%{$search}%"]);
-            })
+            ->nameSearch($search)
             ->orderBy('last_name')
             ->take(12)
             ->get();

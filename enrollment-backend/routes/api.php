@@ -30,6 +30,7 @@ use App\Http\Controllers\ManagementController;
 use App\Http\Controllers\HistoricalTermPaymentController;
 use App\Http\Controllers\SectionGapController;
 use App\Http\Controllers\DailyCollectionController;
+use App\Http\Controllers\OtherCollectionController;
 /*
 |--------------------------------------------------------------------------
 | API Routes
@@ -80,6 +81,22 @@ Route::middleware(['auth:sanctum', 'confine'])->group(function () {
         Route::post('/historical-payments', [HistoricalTermPaymentController::class, 'store']);
         Route::put('/historical-payments/{historicalTermPayment}', [HistoricalTermPaymentController::class, 'update']);
         Route::delete('/historical-payments/{historicalTermPayment}', [HistoricalTermPaymentController::class, 'destroy']);
+    });
+
+    /*
+     | Other collections — CORs, COEs, photocopies and anything else paid for
+     | at the counter. The cashier's desk and whoever oversees it, nobody else:
+     | these rows feed the day's deposit reconciliation.
+     */
+    Route::middleware('role:Admin,Cashier')->group(function () {
+        Route::get('/other-collections', [OtherCollectionController::class, 'index']);
+        Route::get('/other-collections/summary', [OtherCollectionController::class, 'summary']);
+        Route::get('/other-collections/export', [OtherCollectionController::class, 'export']);
+        Route::get('/other-collections/fee-types', [OtherCollectionController::class, 'feeTypes']);
+        Route::get('/other-collections/students', [OtherCollectionController::class, 'searchStudents']);
+        Route::post('/other-collections', [OtherCollectionController::class, 'store']);
+        Route::put('/other-collections/{otherCollection}', [OtherCollectionController::class, 'update']);
+        Route::delete('/other-collections/{otherCollection}', [OtherCollectionController::class, 'destroy']);
     });
 
      // --- NEW: User Profile & Password Update Routes ---

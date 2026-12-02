@@ -8,6 +8,7 @@ use App\Models\FabricPurchase;
 use App\Models\IdCardIssuance;
 use App\Models\IdSupplyIssuance;
 use App\Models\IncRecord;
+use App\Models\OtherCollection;
 use App\Models\TermPayment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -53,6 +54,7 @@ class DailyCollectionController extends Controller
             $this->fabricRows($date),
             $this->idCardRows($date),
             $this->idSupplyRows($date),
+            $this->otherCollectionRows($date),
         );
         usort($rows, [$this, 'byReceiptNumber']);
 
@@ -277,6 +279,37 @@ class DailyCollectionController extends Controller
                     'kind' => 'id_card',
                 ];
             })->all();
+    }
+
+    /**
+     * Counter charges taken that day — CORs, COEs, photocopies, the rest.
+     *
+     * Stored one row per charge, so the rows of a receipt are folded back into
+     * the receipt the student was handed: one O.R., one amount, its charges
+     * read out in order ("COR, Print / Photocopy — Long x4").
+     */
+    private function otherCollectionRows(string $date): array
+    {
+        return OtherCollection::whereDate('collection_date', $date)
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn (OtherCollection $c) => $c->student_name . '|' . trim((string) $c->or_number))
+            ->map(function ($group) {
+                $first = $group->first();
+
+                return [
+                    'id' => 'other-' . $first->id,
+                    'name' => $first->student_name,
+                    'student_id_number' => $first->student_id_number,
+                    'course_code' => $first->course ?: 'N/A',
+                    'particulars' => $group
+                        ->map(fn ($c) => $c->quantity > 1 ? "{$c->particulars} x{$c->quantity}" : $c->particulars)
+                        ->implode(', '),
+                    'or_number' => $first->or_number,
+                    'amount' => round((float) $group->sum('amount'), 2),
+                    'kind' => 'other',
+                ];
+            })->values()->all();
     }
 
     /** Lanyards, holders and the rest, issued and paid for that day. */

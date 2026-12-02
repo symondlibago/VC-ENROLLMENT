@@ -238,5 +238,26 @@ class PreEnrolledStudent extends Model
     return $this->hasMany(EnrollmentHistory::class);
     }
 
+    /**
+     * Find a student the way a person at a counter would: by ID number, or by
+     * any part of their name typed in either order.
+     *
+     * One definition, used by every desk that has a "search student" box, so
+     * the same query does not quietly diverge between them.
+     */
+    public function scopeNameSearch($query, ?string $search)
+    {
+        $search = trim((string) $search);
+        if ($search === '') {
+            return $query;
+        }
 
+        return $query->where(function ($q) use ($search) {
+            $q->where('student_id_number', 'like', "%{$search}%")
+                ->orWhere('first_name', 'like', "%{$search}%")
+                ->orWhere('last_name', 'like', "%{$search}%")
+                ->orWhereRaw("CONCAT(first_name, ' ', last_name) like ?", ["%{$search}%"])
+                ->orWhereRaw("CONCAT(last_name, ', ', first_name) like ?", ["%{$search}%"]);
+        });
+    }
 }

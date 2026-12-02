@@ -5,7 +5,7 @@ import {
   Home, Users, BookOpen, Calendar, Settings, ChevronLeft, ChevronRight,
   GraduationCap, FileText, BarChart3, User, CreditCard, BookUser,
   BookMarked, ClipboardList, CheckCircle, Receipt, Archive, Inbox, LogOut, FileWarning,
-  FileSignature, Shirt, ShieldCheck,
+  FileSignature, Shirt, ShieldCheck, Coins,
 } from 'lucide-react';
 import { lmsNotificationsAPI } from '../LMS/api/lmsApi';
 import { Button } from '@/components/ui/button';
@@ -141,6 +141,7 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
     { id: 'enrollment', icon: GraduationCap, label: 'Enrollment', badge: null, path: '/enrollment' }, // Dynamic badge
     { id: 'termpayment', icon: Receipt, label: 'Term Payment', badge: null, path: '/term-payment' },
     { id: 'historical-payments', icon: Archive, label: 'Historical Payments', badge: null, path: '/historical-payments' },
+    { id: 'other-collections', icon: Coins, label: 'Other Collections', badge: null, path: '/other-collections' },
     { id: 'schedule', icon: Calendar, label: 'Add/Drop Subjects', badge: null, path: '/addingdroppingsubjects' },
     { id: 'shiftee', icon: FileText, label: 'Shiftee', badge: null, path: '/shiftee' },
     { id: 'facultyadminstaff', icon: User, label: 'Faculty & Admin Staff', badge: null, path: '/facultyadminstaff' },
@@ -241,12 +242,14 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
       case 'Program Head':
       case 'Registrar': {
         // Fabric stock is the cashier's counter, not the academic desks'
-        const hiddenItems = ['grades', 'id-releasing', 'facultyadminstaff', 'courses', 'termpayment', 'uniform-fabric'];
+        // Fabric stock and the counter till are the cashier's, not the
+        // academic desks' — the backend refuses them either way.
+        const hiddenItems = ['grades', 'id-releasing', 'facultyadminstaff', 'courses', 'termpayment', 'uniform-fabric', 'other-collections'];
         items = adminMenuItems.filter(item => !hiddenItems.includes(item.id));
         break;
       }
       case 'Cashier': {
-        const allowedItems = ['dashboard', 'enrollment', 'termpayment', 'historical-payments', 'schedule', 'shiftee', 'id-releasing', 'inc', 'credentials', 'uniform-fabric', 'settings'];
+        const allowedItems = ['dashboard', 'enrollment', 'termpayment', 'historical-payments', 'other-collections', 'schedule', 'shiftee', 'id-releasing', 'inc', 'credentials', 'uniform-fabric', 'settings'];
         items = adminMenuItems.filter(item => allowedItems.includes(item.id));
         break;
       }

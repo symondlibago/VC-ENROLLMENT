@@ -1770,6 +1770,89 @@ export const historicalPaymentAPI = {
 };
 
 /**
+ * Counter takings that belong to no other table: CORs, COEs, photocopies and
+ * anything else paid for at the window.
+ */
+export const otherCollectionAPI = {
+  // The counter price list behind the particulars dropdown
+  getFeeTypes: async () => {
+    try {
+      const response = await api.get('/other-collections/fee-types');
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to load the price list' };
+    }
+  },
+
+  // Students a receipt can be attached to. A walk-in need not be one.
+  searchStudents: async (search) => {
+    try {
+      const response = await api.get('/other-collections/students', { params: { search } });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to search students' };
+    }
+  },
+
+  // A page at a time: this grows by a handful of rows a day, forever.
+  getAll: async (params = {}) => {
+    try {
+      const response = await api.get('/other-collections', { params });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to load collections' };
+    }
+  },
+
+  // Totals computed in the database, not over the page being looked at
+  getSummary: async (params = {}) => {
+    try {
+      const response = await api.get('/other-collections/summary', { params });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to load the totals' };
+    }
+  },
+
+  // One receipt: several charges sharing an O.R., saved in one transaction
+  save: async (receipt) => {
+    try {
+      const response = await api.post('/other-collections', receipt);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to save the receipt' };
+    }
+  },
+
+  update: async (id, charge) => {
+    try {
+      const response = await api.put(`/other-collections/${id}`, charge);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to update the charge' };
+    }
+  },
+
+  remove: async (id) => {
+    try {
+      const response = await api.delete(`/other-collections/${id}`);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to remove the charge' };
+    }
+  },
+
+  exportRows: async (params = {}) => {
+    try {
+      const response = await api.get('/other-collections/export', { params });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to build the export' };
+    }
+  },
+};
+
+/**
  * Irregular students enrolled in a subject that no section of theirs teaches,
  * and the sections that could take them.
  */
