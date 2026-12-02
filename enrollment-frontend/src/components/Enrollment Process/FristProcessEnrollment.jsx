@@ -30,81 +30,117 @@ import { subjectAPI, enrollmentAPI, sectionAPI } from '@/services/api';
 import { getProvinces, getCities, getBarangays } from '@/data/phLocations';
 import VipcLogo from '/circlelogo.png';
 
+/**
+ * The Facebook link: repaired rather than refused.
+ *
+ * This is a way to reach a student, not an identity document, and the people
+ * filling it in are seventeen and on a phone. What actually arrives is
+ * "facebook.com/izmeyuna", "profile?php=601772663126" (a fumbled
+ * profile.php?id=), a hyphenated /people/ slug, or the same link with half of
+ * Facebook's tracking parameters hanging off it. The previous rules refused
+ * most of that — "profile" was even on a placeholder blacklist, which rejected
+ * every mangled profile.php link outright — and a blocked enrolment is a far
+ * worse outcome than an imperfect contact detail.
+ *
+ * So: work out what they meant, write it back in canonical form, and only
+ * complain when there is genuinely nothing pointing at a Facebook profile.
+ */
+
+const FB_HOSTS = ['facebook.com', 'fb.com', 'fb.me', 'm.me', 'fb.watch'];
+
+/** Facebook's own destinations — real, but not a person. */
+const FB_RESERVED = new Set([
+  'home', 'login', 'signup', 'recover', 'help', 'settings', 'pages', 'page',
+  'groups', 'group', 'events', 'event', 'watch', 'marketplace', 'gaming', 'games',
+  'messages', 'notifications', 'friends', 'bookmarks', 'find-friends', 'reel', 'reels',
+  'stories', 'story.php', 'sharer', 'sharer.php', 'dialog', 'photo.php', 'photo',
+  'media', 'hashtag', 'search', 'public', 'biz', 'business', 'ads', 'adsmanager',
+  'about', 'privacy', 'terms', 'policies',
+]);
+
+/** Parameters Facebook bolts on when a link is shared. None identify anybody. */
+const FB_JUNK_PARAMS = ['mibextid', 'fbclid', 'rdid', 'sfnsn', 'extid', 'ref', 'refid', '_rdr', 'comment_id'];
+
+/**
+ * Canonical form of whatever was pasted, or null when it points nowhere.
+ *
+ * Returns `{ url, id, username }` — `url` is what gets stored.
+ */
+const normalizeFacebookLink = (raw) => {
+  let value = (raw || '').trim().replace(/\s+/g, '');
+  if (value === '') return null;
+
+  // A bare numeric id, which is what a student reads off their own profile.
+  if (/^\d{5,}$/.test(value)) {
+    return { url: `https://www.facebook.com/profile.php?id=${value}`, id: value, username: null };
+  }
+
+  if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+
+  const host = url.hostname.toLowerCase().replace(/^(www|m|web|mobile|l|free|touch)\./, '');
+  if (!FB_HOSTS.includes(host)) return null;
+
+  // Any numeric id anywhere in the link wins — it identifies the profile even
+  // when the path around it is mangled ("profile?php=", "profile/?id=").
+  const digitsIn = (text) => (String(text || '').match(/\d{5,}/) || [])[0];
+  const idFromQuery = digitsIn(url.searchParams.get('id'))
+    || digitsIn([...url.searchParams.entries()].map(([k, v]) => `${k}=${v}`).join('&'));
+
+  const segments = url.pathname.split('/').filter(Boolean);
+  const first = (segments[0] || '').toLowerCase();
+
+  if (first.startsWith('profile') || idFromQuery) {
+    const id = idFromQuery || digitsIn(segments.join('/'));
+    if (id) return { url: `https://www.facebook.com/profile.php?id=${id}`, id, username: null };
+    // "facebook.com/profile" with no id anywhere is a dead link, not a handle
+    // called "profile" — don't let it fall through to the username branch.
+    if (first.startsWith('profile')) return null;
+  }
+
+  // facebook.com/people/<Name-With-Hyphens>/<id or pfbid>
+  if (first === 'people' && segments.length >= 3) {
+    const tail = segments[segments.length - 1];
+    return { url: `https://www.facebook.com/people/${segments[1]}/${tail}`, id: tail, username: null };
+  }
+
+  if (segments.length === 0) return null;
+  if (FB_RESERVED.has(first)) return null;
+
+  // Everything else is treated as the username they chose. Hyphens, numbers
+  // and short handles all occur in real profile URLs, so the only thing worth
+  // checking is that there is something there at all.
+  const username = segments[0];
+  if (!/^[A-Za-z0-9._-]+$/.test(username)) return null;
+
+  FB_JUNK_PARAMS.forEach((p) => url.searchParams.delete(p));
+  const query = url.searchParams.toString();
+
+  return {
+    url: `https://www.facebook.com/${username}${query ? `?${query}` : ''}`,
+    id: null,
+    username,
+  };
+};
+
 const validateFacebookProfileLink = (raw) => {
   const value = (raw || '').trim();
   if (value === '') return null; // emptiness is handled by the required-field check
 
-  if (/\s/.test(value)) {
-    return 'Your Facebook link should not contain spaces. Paste the exact URL copied from your profile.';
+  if (normalizeFacebookLink(value)) return null;
+
+  // Only three things can still be wrong, so say which one.
+  if (!/facebook\.com|fb\.com|fb\.me|m\.me|^\d{5,}$/i.test(value)) {
+    return 'Paste the link to your Facebook profile — open your profile and copy it from the address bar.';
   }
 
-  let url;
-  try {
-    url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
-  } catch {
-    return 'Please paste a valid Facebook profile LINK (e.g., https://facebook.com/your.name), not just a name.';
-  }
-
-  // Host must be an actual Facebook domain (strip a leading www./m./web./mobile./l.).
-  const host = url.hostname.toLowerCase().replace(/^(www|m|web|mobile|l)\./, '');
-  const allowedHosts = ['facebook.com', 'fb.com', 'fb.me', 'm.me'];
-  if (!allowedHosts.includes(host)) {
-    return 'That is not a Facebook link. It must be on facebook.com (e.g., https://facebook.com/your.name).';
-  }
-
-  const segments = url.pathname.split('/').filter(Boolean); // drops empty parts
-  if (segments.length === 0) {
-    return 'Add YOUR profile to the link — “facebook.com” alone is not enough (e.g., facebook.com/your.name).';
-  }
-
-  const first = segments[0].toLowerCase();
-
-  // facebook.com/profile.php?id=<digits>
-  if (first === 'profile.php') {
-    const id = url.searchParams.get('id') || '';
-    return /^\d{5,}$/.test(id)
-      ? null
-      : 'Your profile.php link is missing a valid id (e.g., facebook.com/profile.php?id=100001234567890).';
-  }
-
-  // facebook.com/people/<Name>/<id>
-  if (first === 'people') {
-    const id = segments[2] || '';
-    return /^\d{5,}$/.test(id) || /^pfbid[A-Za-z0-9]+$/i.test(id)
-      ? null
-      : 'That profile link looks incomplete. Open your profile and copy the FULL link from the address bar.';
-  }
-
-  // Facebook's own pages — not a personal profile.
-  const reserved = new Set([
-    'home', 'login', 'signup', 'recover', 'help', 'settings', 'pages', 'page',
-    'groups', 'group', 'events', 'event', 'watch', 'marketplace', 'gaming', 'games',
-    'messages', 'notifications', 'friends', 'bookmarks', 'find-friends', 'reel', 'reels',
-    'stories', 'story.php', 'sharer', 'sharer.php', 'dialog', 'photo.php', 'photo',
-    'media', 'hashtag', 'search', 'public', 'biz', 'business', 'ads', 'adsmanager',
-    'about', 'privacy', 'terms', 'policies',
-  ]);
-  if (reserved.has(first)) {
-    return 'That is a Facebook page, not YOUR personal profile. Open your own profile and copy that link.';
-  }
-
-  // Personal username rules: 5+ characters, letters/numbers/periods only.
-  const username = segments[0];
-  if (!/^[A-Za-z0-9.]{5,}$/.test(username)) {
-    return 'That does not look like a real Facebook username. Copy the link directly from your profile (e.g., facebook.com/juan.delacruz).';
-  }
-
-  // Obvious placeholder / "loophole" usernames.
-  const junk = new Set([
-    'france', 'test', 'tests', 'testing', 'sample', 'samples', 'none', 'null', 'user',
-    'users', 'username', 'account', 'accounts', 'admin', 'asdf', 'asdfgh', 'qwerty',
-    'wala', 'dummy', 'example', 'profile',
-  ]);
-  if (junk.has(username.toLowerCase())) {
-    return 'Please enter your REAL Facebook profile link, not a placeholder.';
-  }
-
-  return null;
+  return 'That link does not include your profile. Open YOUR profile and copy the whole link from the address bar.';
 };
 
 // Capitalize the first letter of each word (non-destructive to existing caps),
@@ -1883,6 +1919,14 @@ const EnrollmentPage = ({ onBack, onCheckStatus, onUploadReceipt }) => {
                           placeholder="e.g., https://facebook.com/juan.delacruz"
                           value={formData.fbAcc}
                           onChange={(e) => handleFormDataChange('fbAcc', e.target.value)}
+                          // Tidied once they move on, not while they type —
+                          // rewriting mid-keystroke fights the cursor.
+                          onBlur={(e) => {
+                            const fixed = normalizeFacebookLink(e.target.value);
+                            if (fixed && fixed.url !== e.target.value.trim()) {
+                              handleFormDataChange('fbAcc', fixed.url);
+                            }
+                          }}
                           className={`w-full bg-gradient-to-r from-gray-50 to-white border-2 ${formErrors.fbAcc ? 'border-red-500' : 'border-gray-200'} rounded-2xl py-3 px-4 text-gray-800 focus:outline-none focus:border-[var(--dominant-red)] transition-all duration-300 text-sm`}
                           name="fbAcc"
                           data-field="fbAcc"

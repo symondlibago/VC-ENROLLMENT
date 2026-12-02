@@ -60,12 +60,23 @@ class DailyCollectionController extends Controller
 
         $deposit = DailyDeposit::where('collection_date', $date)->first();
 
+        // Split by how the money arrived, not by what it was for. A grand
+        // total alone is the figure nobody can reconcile: only the numbered
+        // receipts are in the drawer, and the lettered ones are already in the
+        // bank, so one number has to be counted and the other confirmed.
+        $online = array_filter($rows, fn ($r) => $this->isOnline($r));
+        $cash = array_filter($rows, fn ($r) => !$this->isOnline($r));
+
         return response()->json([
             'success' => true,
             'data' => [
                 'date' => $date,
                 'count' => count($rows),
                 'grand_total' => round(array_sum(array_column($rows, 'amount')), 2),
+                'cash_total' => round(array_sum(array_column($cash, 'amount')), 2),
+                'cash_count' => count($cash),
+                'online_total' => round(array_sum(array_column($online, 'amount')), 2),
+                'online_count' => count($online),
                 'payments' => array_values($rows),
                 'deposit' => [
                     'amount_deposited' => $deposit ? (float) $deposit->amount_deposited : null,
@@ -389,17 +400,29 @@ class DailyCollectionController extends Controller
      */
     private function byReceiptNumber(array $a, array $b): int
     {
-        $rank = static function (array $row): array {
+        $rank = function (array $row): array {
             $or = trim((string) ($row['or_number'] ?? ''));
-            $digits = preg_replace('/\D/', '', $or);
 
-            if ($or === '' || preg_match('/[A-Za-z]/', $or) || $digits === '') {
-                return [1, 0, strtoupper($or), strtoupper((string) $row['name'])];
-            }
-
-            return [0, (int) $digits, '', strtoupper((string) $row['name'])];
+            return $this->isOnline($row)
+                ? [1, 0, strtoupper($or), strtoupper((string) $row['name'])]
+                : [0, (int) preg_replace('/\D/', '', $or), '', strtoupper((string) $row['name'])];
         };
 
         return $rank($a) <=> $rank($b);
+    }
+
+    /**
+     * Filed under a word rather than an O.R. number — an online payment.
+     *
+     * One test for both the ordering and the cash/online split, so the rows
+     * below the divider are exactly the rows in the online total.
+     */
+    private function isOnline(array $row): bool
+    {
+        $or = trim((string) ($row['or_number'] ?? ''));
+
+        return $or === ''
+            || preg_match('/[A-Za-z]/', $or) === 1
+            || preg_replace('/\D/', '', $or) === '';
     }
 }

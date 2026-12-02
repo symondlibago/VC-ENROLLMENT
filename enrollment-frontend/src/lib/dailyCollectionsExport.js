@@ -53,7 +53,14 @@ const toCells = (rows, deposit) => rows.map((r, i) => [
   i === 0 && deposit.date ? prettyDate(deposit.date) : '',
 ]);
 
-export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, deposit }) => {
+/** Cash counted, online confirmed — the two are reconciled separately. */
+const splitLine = (split, grandTotal) => (split
+  ? `Cash (${split.cashCount}) PHP ${money(split.cash)}`
+    + `     Online (${split.onlineCount}) PHP ${money(split.online)}`
+    + `     Total PHP ${money(grandTotal)}`
+  : '');
+
+export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, split, deposit }) => {
   const logo = await loadSchoolLogo();
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
@@ -78,6 +85,11 @@ export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, deposit
   doc.setDrawColor(229, 231, 235).setLineWidth(0.3);
   doc.line(14, 31, pageW - 14, 31);
 
+  if (split) {
+    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(...INK);
+    doc.text(splitLine(split, grandTotal), 14, 35.5);
+  }
+
   const cells = toCells(rows, deposit).map((c) => [
     c[0], c[1], c[2], c[3], c[4],
     money(c[5]),
@@ -88,7 +100,7 @@ export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, deposit
   cells.push(['', 'GRAND TOTAL', '', '', '', money(grandTotal), '', '']);
 
   autoTable(doc, {
-    startY: 36,
+    startY: split ? 39 : 36,
     head: [HEADINGS],
     body: cells,
     theme: 'grid',
@@ -138,7 +150,7 @@ export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, deposit
   return doc;
 };
 
-export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, deposit }) => {
+export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, split, deposit }) => {
   const book = new ExcelJS.Workbook();
   book.creator = 'VIPC Enroll';
   book.created = new Date();
@@ -184,6 +196,19 @@ export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, de
     row.getCell(6).numFmt = '#,##0.00';
     row.getCell(7).numFmt = '#,##0.00';
   });
+
+  // Cash and online before the grand total: the two figures that are actually
+  // reconciled, one against the drawer and one against the bank.
+  if (split) {
+    [
+      ['CASH', split.cashCount, split.cash, 'FF111827'],
+      ['ONLINE', split.onlineCount, split.online, 'FF1D4ED8'],
+    ].forEach(([label, count, amount, colour]) => {
+      const row = sheet.addRow(['', `${label} (${count})`, '', '', '', Number(amount || 0), '', '']);
+      row.font = { bold: true, color: { argb: colour } };
+      row.getCell(6).numFmt = '#,##0.00';
+    });
+  }
 
   const totalRow = sheet.addRow(['', 'GRAND TOTAL', '', '', '', Number(grandTotal || 0), '', '']);
   totalRow.font = { bold: true };

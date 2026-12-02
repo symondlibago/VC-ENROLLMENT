@@ -67,6 +67,9 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
   const [date, setDate] = useState(todayStr());
   const [rows, setRows] = useState([]);
   const [grandTotal, setGrandTotal] = useState(0);
+  // Cash is in the drawer and gets counted; online is already in the bank and
+  // gets confirmed. The grand total alone reconciles against neither.
+  const [split, setSplit] = useState({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -84,6 +87,12 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
       if (res.success) {
         setRows(res.data.payments || []);
         setGrandTotal(res.data.grand_total || 0);
+        setSplit({
+          cash: res.data.cash_total || 0,
+          cashCount: res.data.cash_count || 0,
+          online: res.data.online_total || 0,
+          onlineCount: res.data.online_count || 0,
+        });
         setDeposit({
           amount: res.data.deposit?.amount_deposited ?? '',
           date: res.data.deposit?.deposited_date ?? '',
@@ -92,12 +101,14 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
         setError(res.message || 'Failed to load collections.');
         setRows([]);
         setGrandTotal(0);
+        setSplit({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
         setDeposit({ amount: '', date: '' });
       }
     } catch (e) {
       setError(e.message || 'Failed to load collections.');
       setRows([]);
       setGrandTotal(0);
+      setSplit({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
       setDeposit({ amount: '', date: '' });
     } finally {
       setLoading(false);
@@ -146,7 +157,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
     setExporting('pdf');
     try {
       const doc = await buildDailyCollectionsPdf({
-        date, rows, grandTotal,
+        date, rows, grandTotal, split,
         deposit: { amount: deposit.amount === '' ? null : Number(deposit.amount), date: deposit.date },
       });
       doc.save(`daily-collections-${date}.pdf`);
@@ -159,7 +170,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
     setExporting('xlsx');
     try {
       await buildDailyCollectionsWorkbook({
-        date, rows, grandTotal,
+        date, rows, grandTotal, split,
         deposit: { amount: deposit.amount === '' ? null : Number(deposit.amount), date: deposit.date },
       });
     } finally {
@@ -413,6 +424,22 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                     : <Sheet className="w-4 h-4" />}
                   Excel
                 </button>
+
+                <span className="w-px h-7 bg-gray-200" />
+
+                {/* Counted separately because they are reconciled separately */}
+                <div className="text-right">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                    Cash <span className="font-normal normal-case">({split.cashCount})</span>
+                  </p>
+                  <p className="text-sm font-bold text-gray-900 tabular-nums leading-tight">{peso(split.cash)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                    Online <span className="font-normal normal-case">({split.onlineCount})</span>
+                  </p>
+                  <p className="text-sm font-bold text-blue-700 tabular-nums leading-tight">{peso(split.online)}</p>
+                </div>
 
                 <span className="w-px h-7 bg-gray-200" />
 

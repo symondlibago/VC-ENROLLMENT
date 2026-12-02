@@ -11,6 +11,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ChevronDown, Download, Loader2, Printer, ReceiptText } from 'lucide-react';
 import { SLIP_HEIGHT, SLIP_WIDTH, drawBalanceSlip } from '@/lib/balanceSlip';
+
+/** Short bond, upright: 8.5in x 11in. The slip sits in the top SLIP_HEIGHT. */
+const SHEET_HEIGHT = 279.4;
 import { loadSchoolLogo } from '@/lib/schoolLogo';
 
 const safePart = (value) => String(value ?? '').replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '');
@@ -25,10 +28,14 @@ const PrintBalanceSlip = ({ student, paymentData, termPayments = [], priorPaymen
   const build = async () => {
     const logo = await loadSchoolLogo();
 
+    // An upright short bond sheet with the slip printed across the top third.
+    // The strip itself is still 215.9 x 93.1 and is still what gets cut — but
+    // it now comes out of the printer the way the paper goes in, instead of
+    // asking whoever prints it to turn the page sideways first.
     const doc = new jsPDF({
-      orientation: 'landscape',
+      orientation: 'portrait',
       unit: 'mm',
-      format: [SLIP_WIDTH, SLIP_HEIGHT],
+      format: [SLIP_WIDTH, SHEET_HEIGHT],
     });
 
     drawBalanceSlip(doc, { student, paymentData, termPayments, priorPayments, logo });
