@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class IncRecord extends Model
 {
+    use LogsActivity;
     use HasFactory;
 
     protected $fillable = [
@@ -31,6 +33,81 @@ class IncRecord extends Model
 
     /** The four approvals, in the order they are collected. */
     public const APPROVAL_STEPS = ['cashier', 'instructor', 'program_head', 'registrar'];
+
+    /* ------------------------------------------------------- activity history */
+
+    public function activityType(): string
+    {
+        return 'inc';
+    }
+
+    public function activityNoun(): string
+    {
+        return 'INC record';
+    }
+
+    public function activityLabel(): string
+    {
+        $name = trim((string) $this->student?->full_name, ' ,');
+        $subject = $this->subject?->subject_code;
+
+        return trim(($name ?: '#' . $this->getKey()) . ($subject ? " — {$subject}" : ''));
+    }
+
+    /**
+     * An INC passes four desks, and the thing a reader wants is which desk
+     * moved it and whether money changed hands. Both are state changes, so
+     * they are named rather than left as a generic update.
+     */
+    public function activityAction(string $event, array $changes): ?string
+    {
+        if ($event !== 'updated') {
+            return null;
+        }
+
+        if (isset($changes['or_number']) || isset($changes['amount'])) {
+            return 'inc.paid';
+        }
+
+        foreach (['cashier', 'instructor', 'program_head', 'registrar'] as $desk) {
+            if (isset($changes["{$desk}_approved_at"])) {
+                return "inc.{$desk}_approved";
+            }
+        }
+
+        return isset($changes['status']) ? 'inc.status_changed' : null;
+    }
+
+    public function activitySummary(string $event, array $changes): ?string
+    {
+        if ($event !== 'updated') {
+            return null;
+        }
+
+        if (isset($changes['or_number']) || isset($changes['amount'])) {
+            $or = $this->or_number ? "O.R. {$this->or_number}" : 'no O.R.';
+            $amount = number_format((float) $this->amount, 2);
+
+            return "INC paid — {$or} — PHP {$amount} — {$this->activityLabel()}";
+        }
+
+        foreach (['cashier' => 'Cashier', 'instructor' => 'Instructor', 'program_head' => 'Program Head', 'registrar' => 'Registrar'] as $key => $desk) {
+            if (isset($changes["{$key}_approved_at"])) {
+                $cleared = $changes["{$key}_approved_at"][1] !== null;
+
+                return ($cleared ? "{$desk} approved" : "{$desk} approval withdrawn on")
+                    . " INC — {$this->activityLabel()}";
+            }
+        }
+
+        if (isset($changes['status'])) {
+            [$from, $to] = $changes['status'];
+
+            return "INC {$from} to {$to} — {$this->activityLabel()}";
+        }
+
+        return null;
+    }
 
     public function student()
     {

@@ -91,35 +91,76 @@ class PaymentController extends Controller
                 ]
             );
             
-            if ($request->has('term_payments')) {
-                
+            if ($request->has('term_payments') && is_array($request->input('term_payments'))) {
+
                 $payment->loadMissing('preEnrolledStudent');
                 $student = $payment->preEnrolledStudent;
 
-                // 2. Delete ONLY the payments for the CURRENT term
-                // This leaves all historical payments untouched.
-                TermPayment::where('payment_id', $payment->id)
-                           ->where('year', $student->year)
-                           ->where('semester', $student->semester)
-                           ->where('school_year', $student->school_year)
-                           ->delete();
-                
-                // 3. Re-add the list of payments sent from the frontend,
-                //    STAMPING them with the student's current term.
-                if (is_array($request->term_payments)) {
-                    foreach ($request->term_payments as $termPaymentData) {
-                        TermPayment::create([
-                            'payment_id' => $payment->id,
-                            'pre_enrolled_student_id' => $payment->pre_enrolled_student_id,
-                            'or_number' => $termPaymentData['or_number'],
-                            'amount' => $termPaymentData['amount'],
-                            'payment_date' => $termPaymentData['payment_date'],
-                            'year' => $student->year,
-                            'semester' => $student->semester, 
-                            'school_year' => $student->school_year,
-                        ]);
+                // Only the current term is touched; history stays put.
+                $term = [
+                    'year' => $student->year,
+                    'semester' => $student->semester,
+                    'school_year' => $student->school_year,
+                ];
+
+                $existing = TermPayment::where('payment_id', $payment->id)
+                    ->where($term)
+                    ->get();
+
+                /*
+                 | Matched up receipt by receipt rather than deleted and
+                 | rebuilt wholesale.
+                 |
+                 | Rebuilding was simpler, but it meant that adding one
+                 | payment destroyed and re-created every other payment in the
+                 | term. Each kept its figures and lost its identity: a new
+                 | row id, a new created_at, and — now that the system keeps a
+                 | history — an entry claiming the cashier had just recorded a
+                 | receipt that was taken weeks ago. The O.R. is what makes a
+                 | payment that payment, so it is what rows are matched on.
+                 */
+                $kept = [];
+
+                foreach ($request->input('term_payments') as $row) {
+                    $orNumber = trim((string) ($row['or_number'] ?? ''));
+
+                    // A blank O.R. identifies nothing, so it cannot be
+                    // matched; it is written as a new receipt.
+                    $match = $orNumber === '' ? null : $existing->first(
+                        fn ($e) => trim((string) $e->or_number) === $orNumber
+                            && !in_array($e->id, $kept, true),
+                    );
+
+                    if ($match) {
+                        // Saves nothing to the history unless a figure really
+                        // moved, which is how a correction is told apart from
+                        // a re-save of the same list.
+                        $match->fill([
+                            'amount' => $row['amount'],
+                            'payment_date' => $row['payment_date'],
+                        ])->save();
+
+                        $kept[] = $match->id;
+                        continue;
                     }
+
+                    $kept[] = TermPayment::create($term + [
+                        'payment_id' => $payment->id,
+                        'pre_enrolled_student_id' => $payment->pre_enrolled_student_id,
+                        'or_number' => $row['or_number'],
+                        'amount' => $row['amount'],
+                        'payment_date' => $row['payment_date'],
+                    ])->id;
                 }
+
+                // Whatever the cashier took off the list. Deleted one by one
+                // rather than in a single statement so that each removal is a
+                // recorded event — money leaving the day's collection is
+                // exactly what the history exists to account for.
+                $existing
+                    ->reject(fn ($e) => in_array($e->id, $kept, true))
+                    ->each
+                    ->delete();
             }
 
             DB::commit(); 

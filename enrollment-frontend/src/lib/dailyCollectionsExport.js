@@ -21,6 +21,7 @@ import { loadSchoolLogo } from '@/lib/schoolLogo';
 const RED = [153, 27, 27];
 const INK = [17, 24, 39];
 const SOFT = [107, 114, 128];
+const VOID_INK = [150, 150, 150];
 
 const money = (n) => Number(n || 0).toLocaleString('en-PH', {
   minimumFractionDigits: 2, maximumFractionDigits: 2,
@@ -36,7 +37,7 @@ const prettyDate = (iso) => {
 };
 
 const HEADINGS = [
-  '#', 'Name', 'Course', 'Particulars', 'O.R. No.', 'Amount',
+  '#', 'Name', 'Course', 'Particulars', 'O.R. No.', 'Amount', 'Status',
   'Total per day - Amount Deposited', 'Deposited Date',
 ];
 
@@ -48,6 +49,7 @@ const toCells = (rows, deposit) => rows.map((r, i) => [
   r.particulars || '',
   r.or_number || '',
   Number(r.amount || 0),
+  r.cancelled ? 'CANCELLED' : '',
   // Once, on the first line — the day's deposit, not each receipt's.
   i === 0 && deposit.amount ? Number(deposit.amount) : null,
   i === 0 && deposit.date ? prettyDate(deposit.date) : '',
@@ -93,11 +95,16 @@ export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, split, 
   const cells = toCells(rows, deposit).map((c) => [
     c[0], c[1], c[2], c[3], c[4],
     money(c[5]),
-    c[6] === null ? '' : money(c[6]),
-    c[7],
+    c[6],
+    c[7] === null ? '' : money(c[7]),
+    c[8],
   ]);
 
-  cells.push(['', 'GRAND TOTAL', '', '', '', money(grandTotal), '', '']);
+  cells.push(['', 'GRAND TOTAL', '', '', '', money(grandTotal), '', '', '']);
+
+  // A cancelled line is printed, struck through in grey, so the O.R. sequence
+  // reads unbroken and the voided number explains itself.
+  const voidedAt = new Set(rows.map((r, i) => (r.cancelled ? i : -1)).filter((i) => i >= 0));
 
   autoTable(doc, {
     startY: split ? 39 : 36,
@@ -108,19 +115,29 @@ export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, split, 
     headStyles: { fillColor: RED, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
     alternateRowStyles: { fillColor: [250, 250, 251] },
     columnStyles: {
-      0: { cellWidth: 9, halign: 'right', textColor: SOFT },
-      1: { cellWidth: 56 },
-      2: { cellWidth: 20 },
-      3: { cellWidth: 68 },
-      4: { cellWidth: 22 },
-      5: { cellWidth: 26, halign: 'right' },
-      6: { cellWidth: 36, halign: 'right' },
-      7: { cellWidth: 32 },
+      0: { cellWidth: 8, halign: 'right', textColor: SOFT },
+      1: { cellWidth: 50 },
+      2: { cellWidth: 17 },
+      3: { cellWidth: 60 },
+      4: { cellWidth: 20 },
+      5: { cellWidth: 24, halign: 'right' },
+      6: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+      7: { cellWidth: 36, halign: 'right' },
+      8: { cellWidth: 30 },
     },
     didParseCell: (data) => {
-      if (data.section === 'body' && data.row.index === cells.length - 1) {
+      if (data.section !== 'body') return;
+
+      if (data.row.index === cells.length - 1) {
         data.cell.styles.fontStyle = 'bold';
         data.cell.styles.fillColor = [243, 244, 246];
+        return;
+      }
+
+      if (voidedAt.has(data.row.index)) {
+        data.cell.styles.textColor = VOID_INK;
+        data.cell.styles.fillColor = [248, 248, 248];
+        if (data.column.index === 6) data.cell.styles.textColor = RED;
       }
     },
     margin: { left: 14, right: 14, bottom: 16 },
@@ -167,17 +184,18 @@ export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, sp
     { key: 'particulars', width: 38 },
     { key: 'or', width: 12 },
     { key: 'amount', width: 14 },
+    { key: 'status', width: 12 },
     { key: 'deposited', width: 30 },
     { key: 'depositedOn', width: 18 },
   ];
 
   const title = sheet.addRow(['DAILY COLLECTIONS']);
   title.font = { bold: true, size: 14, color: { argb: 'FF991B1B' } };
-  sheet.mergeCells(title.number, 1, title.number, 8);
+  sheet.mergeCells(title.number, 1, title.number, 9);
 
   const when = sheet.addRow([prettyDate(date)]);
   when.font = { size: 10, color: { argb: 'FF6B7280' } };
-  sheet.mergeCells(when.number, 1, when.number, 8);
+  sheet.mergeCells(when.number, 1, when.number, 9);
 
   const head = sheet.addRow(HEADINGS);
   head.height = 28;
@@ -187,14 +205,21 @@ export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, sp
     cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   });
 
-  toCells(rows, deposit).forEach((cells) => {
+  toCells(rows, deposit).forEach((cells, i) => {
     const row = sheet.addRow(cells);
     row.getCell(1).alignment = { horizontal: 'right' };
+    // Struck through and greyed, never dropped: the O.R. must stay readable
+    // in sequence or the voided number looks like a missing one.
+    if (rows[i]?.cancelled) {
+      row.font = { color: { argb: 'FF9CA3AF' }, strike: true };
+      row.getCell(7).font = { color: { argb: 'FFB91C1C' }, bold: true };
+    }
     // Text, not a number: an O.R. of "EWB" is a label and "013759" must keep
     // its leading zero, so the whole column is left as typed.
     row.getCell(5).alignment = { horizontal: 'left' };
     row.getCell(6).numFmt = '#,##0.00';
-    row.getCell(7).numFmt = '#,##0.00';
+    row.getCell(7).alignment = { horizontal: 'center' };
+    row.getCell(8).numFmt = '#,##0.00';
   });
 
   // Cash and online before the grand total: the two figures that are actually
@@ -204,13 +229,13 @@ export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, sp
       ['CASH', split.cashCount, split.cash, 'FF111827'],
       ['ONLINE', split.onlineCount, split.online, 'FF1D4ED8'],
     ].forEach(([label, count, amount, colour]) => {
-      const row = sheet.addRow(['', `${label} (${count})`, '', '', '', Number(amount || 0), '', '']);
+      const row = sheet.addRow(['', `${label} (${count})`, '', '', '', Number(amount || 0), '', '', '']);
       row.font = { bold: true, color: { argb: colour } };
       row.getCell(6).numFmt = '#,##0.00';
     });
   }
 
-  const totalRow = sheet.addRow(['', 'GRAND TOTAL', '', '', '', Number(grandTotal || 0), '', '']);
+  const totalRow = sheet.addRow(['', 'GRAND TOTAL', '', '', '', Number(grandTotal || 0), '', '', '']);
   totalRow.font = { bold: true };
   totalRow.getCell(6).numFmt = '#,##0.00';
   totalRow.eachCell((cell) => {
@@ -222,7 +247,7 @@ export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, sp
     const gap = Number(grandTotal || 0) - Number(deposit.amount || 0);
     sheet.addRow([]);
     const check = sheet.addRow([
-      '', 'Deposited', '', '', '', Number(deposit.amount || 0), '',
+      '', 'Deposited', '', '', '', Number(deposit.amount || 0), '', '',
       gap === 0 ? 'Balanced' : `${money(Math.abs(gap))} ${gap > 0 ? 'short' : 'over'}`,
     ]);
     check.font = { bold: true, color: { argb: gap === 0 ? 'FF15803D' : 'FFB91C1C' } };

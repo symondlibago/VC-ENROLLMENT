@@ -2,6 +2,7 @@
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ProgramController;
 use App\Http\Controllers\CourseController;
@@ -239,6 +240,28 @@ Route::middleware(['auth:sanctum', 'confine'])->group(function () {
     // deposit recorded against it.
     Route::get('/term-payments/by-date', [DailyCollectionController::class, 'index']);
     Route::post('/term-payments/daily-deposit', [DailyCollectionController::class, 'storeDeposit']);
+
+    // Voiding a receipt reverts the collection behind it and moves money, so
+    // it is the cashier's desk and whoever oversees it — not every signed-in
+    // account, which is what the plain auth group above would mean.
+    Route::middleware('role:Admin,Cashier')->group(function () {
+        Route::post('/term-payments/cancel', [DailyCollectionController::class, 'cancel']);
+    });
+
+    /*
+     | The audit trail. Read-only and Admin-only.
+     |
+     | Admin alone because the log spans the whole system: a cashier's day,
+     | an instructor's marks and an account's role changes all sit in the same
+     | feed, and there is no useful way to show one desk its own slice without
+     | also showing it everybody else's. There is deliberately no write
+     | endpoint — entries are raised inside the application, never accepted
+     | from a request.
+     */
+    Route::middleware('role:Admin')->group(function () {
+        Route::get('/activity-logs', [ActivityLogController::class, 'index']);
+        Route::get('/activity-logs/filters', [ActivityLogController::class, 'filters']);
+    });
 
     // Section routes
     Route::apiResource('sections', SectionController::class);

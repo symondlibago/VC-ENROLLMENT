@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** A fabric the school stocks — male upper, female upper, the shared lower. */
 class FabricType extends Model
 {
+    use LogsActivity;
     protected $fillable = [
         'code',
         'name',

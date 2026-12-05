@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /** A batch of fabric received — so many rolls, so many metres, on a date. */
 class FabricDelivery extends Model
 {
+    use LogsActivity;
     protected $fillable = [
         'fabric_type_id',
         'delivery_date',

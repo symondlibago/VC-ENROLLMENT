@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /** One signature line on the clearance form, e.g. Librarian. */
 class ClearanceRole extends Model
 {
+    use LogsActivity;
     protected $fillable = [
         'code', 'name', 'description', 'scope', 'alt_role_id', 'is_final', 'sort_order', 'is_active',
     ];

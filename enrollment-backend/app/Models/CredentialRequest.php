@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class CredentialRequest extends Model
 {
+    use LogsActivity;
     use HasFactory;
 
     /** Documents that can be requested. Add new ones here and they appear everywhere. */
@@ -175,6 +177,79 @@ class CredentialRequest extends Model
         $next = $last ? ((int) substr($last, -4)) + 1 : 1;
 
         return sprintf('CR-%s-%04d', $year, $next);
+    }
+
+    /* ------------------------------------------------------- activity history */
+
+    public function activityType(): string
+    {
+        return 'credential';
+    }
+
+    public function activityNoun(): string
+    {
+        return 'credential request';
+    }
+
+    public function activityLabel(): string
+    {
+        $who = $this->student_name ?: trim((string) $this->student?->full_name, ' ,');
+
+        return trim(($this->request_number ?: '#' . $this->getKey()) . ($who ? " — {$who}" : ''));
+    }
+
+    public function activityAction(string $event, array $changes): ?string
+    {
+        if ($event !== 'updated') {
+            return null;
+        }
+
+        if (isset($changes['or_number']) || isset($changes['amount'])) {
+            return 'credential.paid';
+        }
+
+        foreach (['librarian', 'laboratory', 'program_head', 'cashier'] as $desk) {
+            if (isset($changes["{$desk}_approved_at"])) {
+                return "credential.{$desk}_approved";
+            }
+        }
+
+        return isset($changes['status']) ? 'credential.status_changed' : null;
+    }
+
+    public function activitySummary(string $event, array $changes): ?string
+    {
+        if ($event === 'created') {
+            return "Logged credential request {$this->activityLabel()}";
+        }
+
+        if ($event !== 'updated') {
+            return null;
+        }
+
+        if (isset($changes['or_number']) || isset($changes['amount'])) {
+            $or = $this->or_number ? "O.R. {$this->or_number}" : 'no O.R.';
+            $amount = number_format((float) $this->amount, 2);
+
+            return "Credential request paid — {$or} — PHP {$amount} — {$this->activityLabel()}";
+        }
+
+        foreach (['librarian' => 'Librarian', 'laboratory' => 'Laboratory', 'program_head' => 'Program Head', 'cashier' => 'Cashier'] as $key => $desk) {
+            if (isset($changes["{$key}_approved_at"])) {
+                $cleared = $changes["{$key}_approved_at"][1] !== null;
+
+                return ($cleared ? "{$desk} cleared" : "{$desk} clearance withdrawn on")
+                    . " credential request {$this->activityLabel()}";
+            }
+        }
+
+        if (isset($changes['status'])) {
+            [$from, $to] = $changes['status'];
+
+            return "Credential request {$from} to {$to} — {$this->activityLabel()}";
+        }
+
+        return null;
     }
 
     public function student(): BelongsTo

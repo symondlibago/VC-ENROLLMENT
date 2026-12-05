@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X, CalendarDays, ChevronLeft, ChevronRight, Wallet, Users, Loader2,
+  X, CalendarDays, ChevronLeft, ChevronRight, Wallet, Users, Loader2, Ban,
   FileText, Sheet, Check, Globe,
 } from 'lucide-react';
 import { paymentAPI } from '../../services/api';
@@ -70,6 +70,10 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
   // Cash is in the drawer and gets counted; online is already in the bank and
   // gets confirmed. The grand total alone reconciles against neither.
   const [split, setSplit] = useState({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
+  const [voided, setVoided] = useState({ count: 0, total: 0 });
+  // The receipt being voided, and why. A cancellation is not undoable from
+  // here, so it is never one click away.
+  const [voiding, setVoiding] = useState(null); // { row, reason, busy, error }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -93,6 +97,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
           online: res.data.online_total || 0,
           onlineCount: res.data.online_count || 0,
         });
+        setVoided({ count: res.data.cancelled_count || 0, total: res.data.cancelled_total || 0 });
         setDeposit({
           amount: res.data.deposit?.amount_deposited ?? '',
           date: res.data.deposit?.deposited_date ?? '',
@@ -180,6 +185,23 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
 
   const canExport = !loading && !error && rows.length > 0;
 
+  /** Void the receipt in `voiding`, then reload so every total is the server's. */
+  const confirmVoid = async () => {
+    const reason = (voiding?.reason || '').trim();
+    if (reason.length < 3) {
+      setVoiding((v) => ({ ...v, error: 'Give a short reason — it is the first thing anyone will ask.' }));
+      return;
+    }
+    setVoiding((v) => ({ ...v, busy: true, error: null }));
+    try {
+      await paymentAPI.cancelCollection({ date, reference: voiding.row.id, reason });
+      setVoiding(null);
+      fetchData(date);
+    } catch (err) {
+      setVoiding((v) => ({ ...v, busy: false, error: err?.message || 'Could not cancel that receipt.' }));
+    }
+  };
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -190,7 +212,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
             exit={{ opacity: 0, y: 20, scale: 0.98 }}
             transition={{ duration: 0.2 }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col"
+            className="relative bg-white rounded-2xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col"
           >
             {/* Header */}
             <div className="bg-(--dominant-red) text-white px-6 py-5 flex items-start justify-between shrink-0 rounded-t-2xl">
@@ -345,7 +367,8 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                       <th className="px-3 py-3 font-semibold w-24">Course</th>
                       <th className="px-3 py-3 font-semibold">Particulars</th>
                       <th className="px-3 py-3 font-semibold w-28">O.R. No.</th>
-                      <th className="px-6 py-3 font-semibold text-right w-36">Amount</th>
+                      <th className="px-3 py-3 font-semibold text-right w-36">Amount</th>
+                      <th className="px-6 py-3 font-semibold text-center w-28">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -353,7 +376,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                       <React.Fragment key={r.id}>
                         {i === firstLettered && i > 0 && (
                           <tr>
-                            <td colSpan={6} className="px-6 pt-4 pb-1">
+                            <td colSpan={7} className="px-6 pt-4 pb-1">
                               <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
                                 <Globe className="w-3.5 h-3.5" />
                                 Online payments — no O.R. number in the sequence
@@ -362,11 +385,21 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                             </td>
                           </tr>
                         )}
-                        <tr className="border-t border-gray-50 hover:bg-(--whitish-pink)/50 transition-colors">
+                        <tr className={`border-t border-gray-50 transition-colors
+                          ${r.cancelled ? 'bg-gray-50/80 text-gray-400' : 'hover:bg-(--whitish-pink)/50'}`}>
                           <td className="px-6 py-3 text-gray-400">{i + 1}</td>
                           <td className="px-3 py-3">
-                            <div className="font-semibold text-gray-800 uppercase">{r.name}</div>
-                            {r.student_id_number && (
+                            <div className={`font-semibold uppercase ${r.cancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>
+                              {r.name}
+                            </div>
+                            {r.cancelled ? (
+                              <div className="text-xs text-red-600 mt-0.5" title={`Cancelled by ${r.cancelled_by || 'staff'}`}>
+                                <span className="inline-flex items-center rounded bg-red-100 text-red-700 font-bold px-1.5 py-px text-[10px] tracking-wide mr-1.5">
+                                  CANCELLED
+                                </span>
+                                {r.cancel_reason}
+                              </div>
+                            ) : r.student_id_number && (
                               <div className="text-xs text-gray-400 font-mono">{r.student_id_number}</div>
                             )}
                           </td>
@@ -381,9 +414,33 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                               {r.course_code}
                             </span>
                           </td>
-                          <td className="px-3 py-3 text-gray-600">{r.particulars || '—'}</td>
+                          <td className={`px-3 py-3 ${r.cancelled ? 'text-gray-400 line-through' : 'text-gray-600'}`}>
+                            {r.particulars || '—'}
+                          </td>
                           <td className="px-3 py-3 text-gray-600 font-mono">{r.or_number || '—'}</td>
-                          <td className="px-6 py-3 text-right font-bold text-gray-800 whitespace-nowrap">{peso(r.amount)}</td>
+                          <td className={`px-3 py-3 text-right font-bold whitespace-nowrap
+                            ${r.cancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>
+                            {peso(r.amount)}
+                          </td>
+                          <td className="px-6 py-3 text-center">
+                            {r.cancelled ? (
+                              <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">
+                                <Ban className="w-3.5 h-3.5" />
+                                Cancelled
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => setVoiding({ row: r, reason: '', busy: false, error: null })}
+                                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-gray-200
+                                  bg-white text-xs font-medium text-gray-600 hover:border-red-300 hover:bg-red-50
+                                  hover:text-red-700 transition-colors cursor-pointer whitespace-nowrap"
+                                title="Cancel this receipt — the O.R. stays on the list"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                Cancel
+                              </button>
+                            )}
+                          </td>
                         </tr>
                       </React.Fragment>
                     ))}
@@ -394,9 +451,16 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
 
             {/* Footer: exports + grand total */}
             <div className="border-t border-gray-100 bg-white px-6 py-4 flex flex-wrap items-center justify-between gap-4 shrink-0 rounded-b-2xl">
-              <div className="flex items-center gap-2 text-gray-500 text-sm">
-                <Users className="w-4 h-4" />
-                {rows.length} payment{rows.length === 1 ? '' : 's'}
+              <div className="flex items-center gap-3 text-gray-500 text-sm">
+                <span className="flex items-center gap-2">
+                  <Users className="w-4 h-4" />
+                  {rows.length - voided.count} payment{rows.length - voided.count === 1 ? '' : 's'}
+                </span>
+                {voided.count > 0 && (
+                  <span className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-md px-2 py-0.5">
+                    {voided.count} cancelled · {peso(voided.total)} voided
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
@@ -447,6 +511,86 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                 <span className="text-2xl font-extrabold text-(--dominant-red)">{peso(grandTotal)}</span>
               </div>
             </div>
+            {/* Voiding a receipt reverts the collection behind it and cannot
+                be undone here, so it asks — and asks why. */}
+            <AnimatePresence>
+              {voiding && (
+                <motion.div
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 rounded-2xl p-4"
+                  onMouseDown={(e) => { if (e.target === e.currentTarget && !voiding.busy) setVoiding(null); }}
+                >
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                    transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                    className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden"
+                    role="dialog" aria-modal="true" aria-label="Cancel this receipt"
+                  >
+                    <div className="px-6 py-4 bg-red-800 text-white">
+                      <h3 className="text-lg font-bold flex items-center">
+                        <Ban className="w-5 h-5 mr-2 text-amber-300" />
+                        Cancel this receipt
+                      </h3>
+                    </div>
+
+                    <div className="px-6 py-5 space-y-4">
+                      <div className="text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5">
+                        <div className="font-semibold text-gray-900 uppercase">{voiding.row.name}</div>
+                        <div className="text-gray-600 mt-0.5">{voiding.row.particulars}</div>
+                        <div className="flex items-center justify-between mt-1.5 text-gray-500">
+                          <span className="font-mono">O.R. {voiding.row.or_number || '—'}</span>
+                          <span className="font-bold text-gray-900">{peso(voiding.row.amount)}</span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-gray-500">
+                        The payment is reverted and the money stops counting. The O.R. stays on this
+                        day's list marked <strong>CANCELLED</strong>, so the sequence has no gap.
+                      </p>
+
+                      <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                          Reason
+                        </label>
+                        <input
+                          autoFocus
+                          value={voiding.reason}
+                          onChange={(e) => setVoiding((v) => ({ ...v, reason: e.target.value, error: null }))}
+                          onKeyDown={(e) => { if (e.key === 'Enter') confirmVoid(); }}
+                          placeholder="e.g. Student changed their mind"
+                          className="w-full h-9 px-3 text-sm border border-gray-300 rounded-lg bg-white
+                            focus:border-(--dominant-red) focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none"
+                        />
+                        {voiding.error && <p className="text-xs text-red-600 mt-1.5">{voiding.error}</p>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 px-6 py-4 bg-gray-50">
+                      <button
+                        onClick={() => setVoiding(null)}
+                        disabled={voiding.busy}
+                        className="h-9 px-3.5 rounded-lg border border-gray-200 bg-white text-sm font-medium
+                          text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                      >
+                        Keep it
+                      </button>
+                      <button
+                        onClick={confirmVoid}
+                        disabled={voiding.busy}
+                        className="h-9 px-3.5 rounded-lg bg-red-800 hover:bg-red-900 text-white text-sm font-semibold
+                          inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {voiding.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                        {voiding.busy ? 'Cancelling…' : 'Cancel receipt'}
+                      </button>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </motion.div>
         </div>
       )}

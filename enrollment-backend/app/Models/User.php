@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 
 class User extends Authenticatable
 {
+    use LogsActivity;
     use HasApiTokens, HasFactory, Notifiable;
 
     /**
@@ -27,6 +29,61 @@ class User extends Authenticatable
         'secondary_pin',
         'role',
     ];
+
+    /* ------------------------------------------------------- activity history */
+
+    public function activityType(): string
+    {
+        return 'account';
+    }
+
+    public function activityNoun(): string
+    {
+        return 'account';
+    }
+
+    public function activityLabel(): string
+    {
+        return trim(($this->name ?: $this->email) . ($this->role ? " ({$this->role})" : ''))
+            ?: '#' . $this->getKey();
+    }
+
+    /**
+     * Three fields, named one by one rather than taken from `$fillable`.
+     *
+     * `password` and `secondary_pin` are mass-assignable and so would arrive
+     * here by default. The global deny-list in ActivityLog already refuses
+     * them, but an account's credentials are worth two locks rather than one:
+     * if somebody later widens that list by accident, this model still never
+     * offers a secret to be written.
+     */
+    public function activityFields(): array
+    {
+        return ['name', 'email', 'role'];
+    }
+
+    /**
+     * A role change gets its own action. Somebody granting an account more
+     * access than it had is the one event in this system where the history is
+     * the only thing standing between a quiet change and nobody noticing.
+     */
+    public function activityAction(string $event, array $changes): ?string
+    {
+        return $event === 'updated' && isset($changes['role'])
+            ? 'account.role_changed'
+            : null;
+    }
+
+    public function activitySummary(string $event, array $changes): ?string
+    {
+        if ($event === 'updated' && isset($changes['role'])) {
+            [$from, $to] = $changes['role'];
+
+            return trim(($this->name ?: $this->email) . " — role changed from {$from} to {$to}");
+        }
+
+        return null;
+    }
 
     /**
      * The attributes that should be hidden for serialization.

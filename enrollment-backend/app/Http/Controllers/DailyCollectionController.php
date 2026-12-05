@@ -9,7 +9,9 @@ use App\Models\IdCardIssuance;
 use App\Models\IdSupplyIssuance;
 use App\Models\IncRecord;
 use App\Models\OtherCollection;
+use App\Models\PaymentCancellation;
 use App\Models\TermPayment;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -55,24 +57,32 @@ class DailyCollectionController extends Controller
             $this->idCardRows($date),
             $this->idSupplyRows($date),
             $this->otherCollectionRows($date),
+            $this->cancelledRows($date),
         );
         usort($rows, [$this, 'byReceiptNumber']);
 
         $deposit = DailyDeposit::where('collection_date', $date)->first();
 
+        // A cancelled receipt keeps its place in the sequence and counts
+        // nothing. Every total below is taken over the live rows only.
+        $live = array_filter($rows, fn ($r) => empty($r['cancelled']));
+        $voided = array_filter($rows, fn ($r) => !empty($r['cancelled']));
+
         // Split by how the money arrived, not by what it was for. A grand
         // total alone is the figure nobody can reconcile: only the numbered
         // receipts are in the drawer, and the lettered ones are already in the
         // bank, so one number has to be counted and the other confirmed.
-        $online = array_filter($rows, fn ($r) => $this->isOnline($r));
-        $cash = array_filter($rows, fn ($r) => !$this->isOnline($r));
+        $online = array_filter($live, fn ($r) => $this->isOnline($r));
+        $cash = array_filter($live, fn ($r) => !$this->isOnline($r));
 
         return response()->json([
             'success' => true,
             'data' => [
                 'date' => $date,
-                'count' => count($rows),
-                'grand_total' => round(array_sum(array_column($rows, 'amount')), 2),
+                'count' => count($live),
+                'cancelled_count' => count($voided),
+                'cancelled_total' => round(array_sum(array_column($voided, 'amount')), 2),
+                'grand_total' => round(array_sum(array_column($live, 'amount')), 2),
                 'cash_total' => round(array_sum(array_column($cash, 'amount')), 2),
                 'cash_count' => count($cash),
                 'online_total' => round(array_sum(array_column($online, 'amount')), 2),
@@ -117,6 +127,189 @@ class DailyCollectionController extends Controller
                 'deposited_date' => $deposit->deposited_date?->format('Y-m-d'),
             ],
         ]);
+    }
+
+    /**
+     * Void a receipt.
+     *
+     * The receipt is snapshotted from the day's own list — not from anything
+     * the browser sent — so the voided line says exactly what the live line
+     * said. Then the collection itself is reverted, which is what makes the
+     * money stop counting everywhere rather than only on this report. Both
+     * happen in one transaction: a receipt can never be half-voided.
+     */
+    public function cancel(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => ['required', 'date'],
+            'reference' => ['required', 'string', 'max:60'],
+            'reason' => ['required', 'string', 'min:3', 'max:255'],
+        ]);
+
+        $date = date('Y-m-d', strtotime($validated['date']));
+        $reference = $validated['reference'];
+
+        $row = collect(array_merge(
+            $this->termPaymentRows($date),
+            $this->incRows($date),
+            $this->credentialRows($date),
+            $this->fabricRows($date),
+            $this->idCardRows($date),
+            $this->idSupplyRows($date),
+            $this->otherCollectionRows($date),
+        ))->firstWhere('id', $reference);
+
+        if (!$row) {
+            return response()->json([
+                'success' => false,
+                'message' => 'That receipt is no longer on this day — it may already have been cancelled.',
+            ], 404);
+        }
+
+        [$source, $id] = array_pad(explode('-', $reference, 2), 2, null);
+
+        try {
+            DB::transaction(function () use ($row, $source, $id, $reference, $date, $validated) {
+                PaymentCancellation::create([
+                    'source' => $source,
+                    'reference' => $reference,
+                    'collection_date' => $date,
+                    'or_number' => $row['or_number'],
+                    'student_name' => $row['name'],
+                    'student_id_number' => $row['student_id_number'] ?? null,
+                    'course_code' => $row['course_code'] ?? null,
+                    'particulars' => $row['particulars'],
+                    'amount' => $row['amount'],
+                    'reason' => trim($validated['reason']),
+                    'cancelled_by' => Auth::id(),
+                ]);
+
+                $this->revert($source, (int) $id, $date, $row);
+            });
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'That receipt has already been cancelled.',
+            ], 409);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Could not cancel that receipt. Nothing was changed.',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'O.R. ' . ($row['or_number'] ?: '—') . ' cancelled. It stays on the day\'s list, counting nothing.',
+        ]);
+    }
+
+    /**
+     * Put the collection back the way it was before the money was taken.
+     *
+     * Each kind is reverted in whatever way makes it stop counting in its own
+     * part of the system. An INC goes back to awaiting payment, so the student
+     * can pay again. A receipt that exists only as a receipt is removed, since
+     * the cancellation row above already preserves every detail of it — this
+     * is a move out of the live money tables, not a loss of the record.
+     *
+     * One O.R. can cover several rows (a receipt for six INC subjects, a COR
+     * and four photocopies), so each handler reverts the whole receipt rather
+     * than the one row the reference names.
+     */
+    private function revert(string $source, int $id, string $date, array $row): void
+    {
+        $or = $row['or_number'];
+
+        switch ($source) {
+            case 'inc':
+                $first = IncRecord::find($id);
+                if (!$first) {
+                    return;
+                }
+                IncRecord::where('pre_enrolled_student_id', $first->pre_enrolled_student_id)
+                    ->where('or_number', $first->or_number)
+                    ->whereDate('payment_date', $date)
+                    ->get()
+                    ->each(function (IncRecord $record) {
+                        $record->fill([
+                            'amount' => null,
+                            'or_number' => null,
+                            'payment_date' => null,
+                            'cashier_approved_at' => null,
+                            'cashier_approved_by' => null,
+                        ]);
+                        // Back to awaiting_payment, so the student can pay again
+                        $record->refreshStatus();
+                        $record->save();
+                    });
+                return;
+
+            case 'other':
+                $first = OtherCollection::find($id);
+                if (!$first) {
+                    return;
+                }
+                OtherCollection::where('student_name', $first->student_name)
+                    ->where('or_number', $first->or_number)
+                    ->whereDate('collection_date', $date)
+                    ->delete();
+                return;
+
+            case 'tp':
+                // Removing the installment is what returns the student's
+                // balance: nothing that computes a balance has to know.
+                TermPayment::whereKey($id)->delete();
+                return;
+
+            case 'cred':
+                CredentialRequest::whereKey($id)->update([
+                    'amount' => null,
+                    'or_number' => null,
+                    'payment_date' => null,
+                    'cashier_approved_at' => null,
+                    'cashier_approved_by' => null,
+                ]);
+                return;
+
+            case 'fabric':
+                FabricPurchase::whereKey($id)->delete();
+                return;
+
+            case 'idcard':
+                IdCardIssuance::whereKey($id)->update(['fee' => null, 'or_number' => null]);
+                return;
+
+            case 'idsupply':
+                IdSupplyIssuance::whereKey($id)->update(['amount' => null, 'or_number' => null]);
+                return;
+
+            default:
+                throw new \RuntimeException("Cannot cancel a receipt of kind \"{$source}\" ({$or}).");
+        }
+    }
+
+    /** The day's voided receipts, still in the sequence, counting nothing. */
+    private function cancelledRows(string $date): array
+    {
+        return PaymentCancellation::onDate($date)
+            ->with('canceller:id,name')
+            ->get()
+            ->map(fn (PaymentCancellation $c) => [
+                'id' => 'void-' . $c->id,
+                'name' => $c->student_name,
+                'student_id_number' => $c->student_id_number,
+                'course_code' => $c->course_code ?: 'N/A',
+                'particulars' => $c->particulars,
+                'or_number' => $c->or_number,
+                'amount' => (float) $c->amount,
+                'kind' => $c->source,
+                'cancelled' => true,
+                'cancel_reason' => $c->reason,
+                'cancelled_by' => $c->canceller->name ?? null,
+                'cancelled_at' => $c->created_at?->toDateTimeString(),
+            ])->all();
     }
 
     /** Term payments taken that day, each labelled with what it was for. */

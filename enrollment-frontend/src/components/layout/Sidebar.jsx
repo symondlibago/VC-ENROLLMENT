@@ -5,7 +5,7 @@ import {
   Home, Users, BookOpen, Calendar, Settings, ChevronLeft, ChevronRight,
   GraduationCap, FileText, BarChart3, User, CreditCard, BookUser,
   BookMarked, ClipboardList, CheckCircle, Receipt, Archive, Inbox, LogOut, FileWarning,
-  FileSignature, Shirt, ShieldCheck, Coins,
+  FileSignature, Shirt, ShieldCheck, Coins, ScrollText,
 } from 'lucide-react';
 import { lmsNotificationsAPI } from '../LMS/api/lmsApi';
 import { Button } from '@/components/ui/button';
@@ -150,6 +150,7 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
     { id: 'credentials', icon: FileSignature, label: 'Credential Requests', badge: null, path: '/credential-requests' },
     { id: 'uniform-fabric', icon: Shirt, label: 'Uniform Fabric', badge: null, path: '/uniform-fabric' },
     { id: 'id-releasing', icon: CreditCard, label: 'ID Releasing', badge: null, path: '/id-releasing' },
+    { id: 'activity-logs', icon: ScrollText, label: 'Activity Log', badge: null, path: '/activity-logs' },
     { id: 'settings', icon: Settings, label: 'Settings', badge: null, path: '/settings' },
   ];
 
@@ -244,7 +245,11 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
         // Fabric stock is the cashier's counter, not the academic desks'
         // Fabric stock and the counter till are the cashier's, not the
         // academic desks' — the backend refuses them either way.
-        const hiddenItems = ['grades', 'id-releasing', 'facultyadminstaff', 'courses', 'termpayment', 'uniform-fabric', 'other-collections'];
+        // The audit trail is Admin's alone — it spans every desk, so there is
+        // no slice of it that is only this role's business. Listed here as
+        // well as gated on the server, so the menu does not offer a page that
+        // would answer 403.
+        const hiddenItems = ['grades', 'id-releasing', 'facultyadminstaff', 'courses', 'termpayment', 'uniform-fabric', 'other-collections', 'activity-logs'];
         items = adminMenuItems.filter(item => !hiddenItems.includes(item.id));
         break;
       }

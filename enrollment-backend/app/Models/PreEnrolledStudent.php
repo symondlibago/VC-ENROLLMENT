@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,10 +10,12 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class PreEnrolledStudent extends Model
 {
     use HasFactory;
+    use LogsActivity;
 
     protected $fillable = [
         'student_id_number',
@@ -150,6 +153,64 @@ class PreEnrolledStudent extends Model
     public function getFullNameAttribute(): string
     {
         return "{$this->last_name}, {$this->first_name} " . ($this->middle_name ? $this->middle_name[0] . '.' : '');
+    }
+
+    /* ------------------------------------------------------- activity history */
+
+    public function activityType(): string
+    {
+        return 'student';
+    }
+
+    /**
+     * Name first, ID in brackets — the two things a reader uses to recognise
+     * a student, kept together so the entry needs no lookup.
+     */
+    public function activityLabel(): string
+    {
+        $name = trim($this->full_name, ' ,');
+
+        return $this->student_id_number
+            ? "{$name} ({$this->student_id_number})"
+            : ($name ?: '#' . $this->getKey());
+    }
+
+    /**
+     * A change of enrolment status gets its own action name, so "show me
+     * every enrolment this week" is one filter rather than a read of every
+     * student edit looking for the ones that mattered.
+     */
+    public function activityAction(string $event, array $changes): ?string
+    {
+        if ($event === 'created') {
+            return 'student.registered';
+        }
+
+        if ($event === 'updated' && isset($changes['enrollment_status'])) {
+            $status = Str::slug((string) ($changes['enrollment_status'][1] ?? ''), '_');
+
+            return $status ? "student.{$status}" : 'student.status_changed';
+        }
+
+        return null;
+    }
+
+    public function activitySummary(string $event, array $changes): ?string
+    {
+        $label = $this->activityLabel();
+
+        if ($event === 'created') {
+            return "Registered {$label}";
+        }
+
+        if ($event === 'updated' && isset($changes['enrollment_status'])) {
+            [$from, $to] = $changes['enrollment_status'];
+            $term = trim("{$this->semester} {$this->school_year}");
+
+            return trim("{$label} — enrolment status {$from} to {$to}" . ($term ? " for {$term}" : ''));
+        }
+
+        return null;
     }
 
     public function getApprovalStatusFor(string $role): ?EnrollmentApproval

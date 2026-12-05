@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Grade extends Model
 {
+    use LogsActivity;
     use HasFactory;
 
     protected $fillable = [
@@ -137,6 +139,148 @@ class Grade extends Model
             'clearance_hold' => (bool) ($grade->clearance_hold ?? false),
             'held_status' => $grade->held_status ?? null,
         ];
+    }
+
+    /* ------------------------------------------------------- activity history */
+
+    /**
+     * All three. A grade row is only ever born carrying a mark.
+     *
+     * There are exactly two places one is created: an instructor entering a
+     * mark for a student who had no row yet, and the registrar crediting a
+     * subject. Both are somebody deciding a result, so both belong in the
+     * history — skipping creations would have lost the very first mark a
+     * student is given in each subject, which is the one most worth having.
+     */
+    public function activityEvents(): array
+    {
+        return ['created', 'updated', 'deleted'];
+    }
+
+    /** The four marks, named once so the rules below cannot drift from them. */
+    private const MARK_FIELDS = [
+        'prelim_grade', 'midterm_grade', 'semifinal_grade', 'final_grade',
+    ];
+
+    /**
+     * Only the result itself.
+     *
+     * Everything else on a grade row is re-stamped on every save by the
+     * instructor's own sheet: `instructor_id` is rewritten to whoever is
+     * saving, and `section_id`/`school_year` are filled in from the student.
+     * Re-enrolment rewrites them again. None of that is anybody deciding
+     * anything, so none of it is history — and watching them would mean a
+     * class of forty wrote forty entries every time one mark was corrected.
+     */
+    public function activityFields(): array
+    {
+        return array_merge(self::MARK_FIELDS, ['status', 'clearance_hold', 'held_status']);
+    }
+
+    public function activityType(): string
+    {
+        return 'grade';
+    }
+
+    /**
+     * Was this a result, or just the sheet being saved?
+     *
+     * The instructor's page posts every student on the roster, not only the
+     * ones typed into — so saving three marks in a class of forty sends forty
+     * rows, and each of the other thirty-seven has its status re-derived to
+     * "In Progress" and its row written. Without this rule those thirty-seven
+     * would each leave an entry claiming something happened to a student
+     * nobody touched, and the three real marks would be lost among them.
+     *
+     * So: a mark that moved is always an event. A status is an event only
+     * when a real outcome is involved — "In Progress" is simply what a row
+     * with no marks derives to, and is the sheet initialising itself.
+     */
+    public function shouldLogActivity(string $event, array $changes): bool
+    {
+        if ($event === 'deleted') {
+            return true;
+        }
+
+        foreach (self::MARK_FIELDS as $field) {
+            $moved = $event === 'created' ? filled($this->{$field}) : isset($changes[$field]);
+
+            if ($moved) {
+                return true;
+            }
+        }
+
+        $isOutcome = fn ($value) => filled($value) && $value !== 'In Progress';
+
+        if ($event === 'created') {
+            return $isOutcome($this->status);
+        }
+
+        if (isset($changes['status'])) {
+            [$before, $after] = $changes['status'];
+
+            return $isOutcome($before) || $isOutcome($after);
+        }
+
+        return false;
+    }
+
+    public function activityLabel(): string
+    {
+        $student = $this->student?->full_name;
+        $subject = $this->subject?->subject_code;
+
+        return trim(trim((string) $student, ' ,') . ($subject ? " — {$subject}" : '')) ?: '#' . $this->getKey();
+    }
+
+    /**
+     * Spells out the mark that moved, because this is the entry a registrar
+     * or president is most likely to come looking for.
+     */
+    public function activitySummary(string $event, array $changes): ?string
+    {
+        if ($event === 'deleted') {
+            return null;
+        }
+
+        $names = [
+            'prelim_grade' => 'prelim', 'midterm_grade' => 'midterm',
+            'semifinal_grade' => 'semifinal', 'final_grade' => 'final',
+        ];
+
+        $term = trim("{$this->semester} {$this->school_year}");
+        $marks = [];
+
+        // A first mark reads as what was entered; a later one as what moved.
+        if ($event === 'created') {
+            foreach ($names as $field => $word) {
+                if (filled($this->{$field})) {
+                    $marks[] = "{$word} {$this->{$field}}";
+                }
+            }
+
+            $line = $marks === []
+                ? "Marked {$this->activityLabel()} as {$this->status}"
+                : "Entered " . implode(', ', $marks) . " for {$this->activityLabel()}";
+
+            return trim($line . ($term ? " ({$term})" : ''));
+        }
+
+        foreach ($names as $field => $word) {
+            if (isset($changes[$field])) {
+                [$from, $to] = $changes[$field];
+                $marks[] = "{$word} " . ($from ?? '—') . ' to ' . ($to ?? '—');
+            }
+        }
+
+        if ($marks === [] && isset($changes['status'])) {
+            [$from, $to] = $changes['status'];
+            $marks[] = "status {$from} to {$to}";
+        }
+
+        return $marks === []
+            ? null
+            : trim("{$this->activityLabel()} — " . implode(', ', $marks) . ($term ? " ({$term})" : ''));
     }
 
     public function student()

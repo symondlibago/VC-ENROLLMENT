@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /** One student's fabric purchase at the cashier, covered by one O.R. */
 class FabricPurchase extends Model
 {
+    use LogsActivity;
     protected $fillable = [
         'pre_enrolled_student_id',
         'student_name',

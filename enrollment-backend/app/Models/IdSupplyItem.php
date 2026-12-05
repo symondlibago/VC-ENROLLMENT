@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** Something the ID desk stocks — a sling, a holder, blank card stock. */
 class IdSupplyItem extends Model
 {
+    use LogsActivity;
     protected $fillable = [
         'code',
         'name',

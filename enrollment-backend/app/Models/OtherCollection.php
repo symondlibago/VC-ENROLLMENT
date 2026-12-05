@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -10,6 +11,38 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class OtherCollection extends Model
 {
+    use LogsActivity;
+    /* ------------------------------------------------------- activity history */
+
+    public function activityType(): string
+    {
+        return 'other_collection';
+    }
+
+    public function activityNoun(): string
+    {
+        return 'counter collection';
+    }
+
+    public function activityLabel(): string
+    {
+        $or = $this->or_number ? "O.R. {$this->or_number}" : 'no O.R.';
+        $amount = number_format((float) $this->amount, 2);
+
+        return trim("{$or} — PHP {$amount}" . ($this->student_name ? " — {$this->student_name}" : ''));
+    }
+
+    public function activitySummary(string $event, array $changes): ?string
+    {
+        $what = $this->particulars ? " for {$this->particulars}" : '';
+
+        return match ($event) {
+            'created' => "Collected {$this->activityLabel()}{$what}",
+            'deleted' => "Reversed {$this->activityLabel()}{$what}",
+            default => null,
+        };
+    }
+
     protected $fillable = [
         'pre_enrolled_student_id',
         'student_name',

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class CollectionFeeType extends Model
 {
+    use LogsActivity;
     protected $fillable = ['code', 'label', 'unit_price', 'unit', 'sort_order', 'is_active'];
 
     protected $casts = [

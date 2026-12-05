@@ -7,6 +7,25 @@ import { ChevronLeft, ChevronRight, ChevronDown, Calendar as CalendarIcon } from
 const PANEL_HEIGHT = 430;
 const PANEL_WIDTH = 320;
 
+/**
+ * Trigger geometry, chosen by `size`.
+ *
+ * Kept here as whole strings rather than layered on top of a base by the
+ * caller, because two Tailwind utilities for the same property (`border` and
+ * `border-2`, `py-1` and `py-2.5`) are resolved by their order in the built
+ * stylesheet, not by their order in the class attribute — so an override
+ * passed in from outside would win or lose unpredictably. Exactly one of
+ * these is ever applied.
+ */
+const TRIGGER_SIZES = {
+  // Table cells and tight toolbars.
+  sm: 'rounded-md py-1 px-2 gap-1 text-sm border-2 border-gray-200',
+  // Beside ordinary form fields — matches their height and 1px border.
+  md: 'rounded-lg py-2.5 px-3 gap-2 text-sm border border-gray-300',
+  // A field that owns its row.
+  lg: 'rounded-2xl py-3 px-4 border-2 border-gray-200',
+};
+
 const CustomCalendar = ({
   value,
   onChange,
@@ -17,6 +36,9 @@ const CustomCalendar = ({
   // "Dec 1, 2026" instead of "December 1, 2026", for a date that has to sit in
   // a table cell or beside other fields rather than own a row.
   compact = false,
+  // Trigger geometry: 'sm' | 'md' | 'lg'. Left unset it follows `compact`,
+  // so every existing caller keeps the size it already had.
+  size = null,
   position = "below" // "above" or "below"
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -133,8 +155,14 @@ const CustomCalendar = ({
   const getFirstDayOfMonth = (date) => new Date(date.getFullYear(), date.getMonth(), 1).getDay();
 
   const formatDate = (date) => date ? date.toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '';
+  // Only a trigger that owns its row has space for "December"; the narrower
+  // sizes get "Dec" so the date cannot outgrow the field it sits in.
   const formatDisplayDate = (date) => (date
-    ? date.toLocaleDateString('en-US', { year: 'numeric', month: compact ? 'short' : 'long', day: 'numeric' })
+    ? date.toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: (size ?? (compact ? 'sm' : 'lg')) === 'lg' ? 'long' : 'short',
+        day: 'numeric',
+      })
     : placeholder);
 
   const handleDateSelect = (day) => {
@@ -407,9 +435,9 @@ const CustomCalendar = ({
       <motion.button
         ref={triggerRef}
         type="button"
-        disabled={disabled}
-        className={`w-full bg-linear-to-br from-gray-50 to-white border-2 border-gray-200 text-left flex justify-between items-center ${
-          compact ? 'rounded-md py-1 px-2 gap-1 text-sm' : 'rounded-2xl py-3 px-4'
+        disabled={disabled} 
+        className={`w-full bg-linear-to-br from-gray-50 to-white text-left flex justify-between items-center ${
+          TRIGGER_SIZES[size ?? (compact ? 'sm' : 'lg')]
         } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${triggerClassName}`}
         onClick={() => !disabled && setIsOpen(!isOpen)}
         whileHover={!disabled ? { scale: 1.01 } : {}}
@@ -422,7 +450,9 @@ const CustomCalendar = ({
           {formatDisplayDate(selectedDate)}
         </span>
         <motion.div animate={{ rotate: isOpen ? 180 : 0 }} transition={{ duration: 0.3 }}>
-          <CalendarIcon className={`${compact ? 'w-4 h-4' : 'w-5 h-5'} text-red-500`} />
+          <CalendarIcon
+            className={`${(size ?? (compact ? 'sm' : 'lg')) === 'lg' ? 'w-5 h-5' : 'w-4 h-4'} text-red-500`}
+          />
         </motion.div>
       </motion.button>
 

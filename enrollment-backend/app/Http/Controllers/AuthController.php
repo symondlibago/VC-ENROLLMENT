@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -74,6 +75,15 @@ class AuthController extends Controller
         // Single, deliberately non-revealing message for both a non-existent
         // email and a wrong password (prevents user-enumeration).
         if (!Auth::attempt($request->only('email', 'password'))) {
+            // Recorded without the password and without saying which half was
+            // wrong, matching the response above. A run of these against one
+            // address, or from one address, is the only warning the system
+            // gets that somebody is guessing.
+            ActivityLog::record(
+                action: 'auth.failed',
+                summary: 'Failed sign-in attempt for ' . $request->input('email'),
+            );
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid email or password. Please check your credentials and try again.',
@@ -101,6 +111,8 @@ class AuthController extends Controller
 
         // If no PIN, log in directly.
         $token = $user->createToken('EduEnroll')->plainTextToken;
+
+        ActivityLog::record('auth.login', summary: 'Signed in', actor: $user);
 
         return response()->json([
             'success' => true,
@@ -140,6 +152,11 @@ class AuthController extends Controller
 
             // PIN is correct, generate the final auth token
             $token = $user->createToken('EduEnroll')->plainTextToken;
+
+            // The actor is passed in: this path authenticates by PIN without
+            // ever populating the session guard, so there is nobody for the
+            // log to resolve on its own.
+            ActivityLog::record('auth.login', summary: 'Signed in (PIN verified)', actor: $user);
 
             return response()->json([
                 'success' => true,
@@ -198,6 +215,8 @@ class AuthController extends Controller
      */
     public function logout(Request $request)
     {
+        ActivityLog::record('auth.logout', summary: 'Signed out');
+
         $request->user()->currentAccessToken()->delete();
 
         return response()->json([

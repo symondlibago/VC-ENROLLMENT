@@ -1269,6 +1269,17 @@ export const paymentAPI = {
     }
   },
 
+  // Void a receipt: reverts the collection behind it and leaves the O.R. on
+  // the day's list marked cancelled, so the sequence has no gap.
+  cancelCollection: async ({ date, reference, reason }) => {
+    try {
+      const response = await api.post('/term-payments/cancel', { date, reference, reason });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to cancel that receipt' };
+    }
+  },
+
   // What was banked for that day's takings. One record per day, replaced.
   saveDailyDeposit: async ({ date, amount_deposited, deposited_date }) => {
     try {
@@ -1875,4 +1886,27 @@ export const sectionGapAPI = {
       throw error.response?.data || { success: false, message: 'Failed to assign' };
     }
   },
+};
+
+/**
+ * The audit trail. Read-only: there is no write endpoint to call.
+ *
+ * The feed is paged on the last id seen rather than a page number, so loading
+ * more cannot skip or repeat an entry when something is written while the
+ * reader is partway down the list.
+ */
+export const activityLogAPI = {
+  getAll: async (params = {}) => {
+    const query = Object.fromEntries(
+      Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== ''),
+    );
+
+    return unwrap(
+      api.get('/activity-logs', { params: query }),
+      'Failed to load the activity log',
+    );
+  },
+
+  getFilters: async () =>
+    unwrap(api.get('/activity-logs/filters'), 'Failed to load the activity filters'),
 };
