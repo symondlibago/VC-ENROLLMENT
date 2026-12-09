@@ -238,8 +238,19 @@ class DailyCollectionController extends Controller
 
         $date = date('Y-m-d', strtotime($validated['date']));
         $reference = $validated['reference'];
+        [$source, $id] = array_pad(explode('-', $reference, 2), 2, null);
 
-        $row = collect($this->liveRows($date))->firstWhere('id', $reference);
+        $rows = collect($this->liveRows($date));
+        $row = $rows->firstWhere('id', $reference);
+
+        if (!$row) {
+            // A reference the browser has been holding still names one of the
+            // receipt's charges even if it is no longer the one the list leads
+            // with, so resolve it that way rather than telling the cashier a
+            // receipt they are looking at is gone.
+            $row = $rows->first(fn ($r) => str_starts_with((string) $r['id'], $source . '-')
+                && collect($r['items'] ?? [])->contains('id', (int) $id));
+        }
 
         if (!$row) {
             return response()->json([
@@ -248,7 +259,6 @@ class DailyCollectionController extends Controller
             ], 404);
         }
 
-        [$source, $id] = array_pad(explode('-', $reference, 2), 2, null);
         [$records, $amountColumn] = $this->receiptRecords($source, (int) $id, $date);
 
         if ($records->isEmpty()) {
@@ -361,10 +371,11 @@ class DailyCollectionController extends Controller
 
                 return [$first
                     ? $sameOr(
-                        IncRecord::where('pre_enrolled_student_id', $first->pre_enrolled_student_id)
+                        $this->incReceiptQuery()
+                            ->where('pre_enrolled_student_id', $first->pre_enrolled_student_id)
                             ->whereDate('payment_date', $date),
                         $first->or_number
-                    )->get()
+                    )->orderBy('id')->get()
                     : collect(), 'amount'];
 
             case 'other':
@@ -375,7 +386,7 @@ class DailyCollectionController extends Controller
                         OtherCollection::where('student_name', $first->student_name)
                             ->whereDate('collection_date', $date),
                         $first->or_number
-                    )->get()
+                    )->orderBy('id')->get()
                     : collect(), 'amount'];
 
             default:
@@ -420,7 +431,8 @@ class DailyCollectionController extends Controller
                 if (!$first) {
                     return;
                 }
-                IncRecord::where('pre_enrolled_student_id', $first->pre_enrolled_student_id)
+                $this->incReceiptQuery()
+                    ->where('pre_enrolled_student_id', $first->pre_enrolled_student_id)
                     ->where('or_number', $first->or_number)
                     ->whereDate('payment_date', $date)
                     ->get()
@@ -551,12 +563,26 @@ class DailyCollectionController extends Controller
      * single O.R. for the lot — so the rows are collapsed back to the receipt
      * the student was handed: "6 INC Subject", one amount, one O.R.
      */
+    /**
+     * What counts as an INC receipt: paid for, and not since cancelled.
+     *
+     * One definition, because the list, a correction and a cancellation have
+     * to agree on which records a receipt is made of. They did not, and a
+     * correction could reach a record the cashier was never shown.
+     */
+    private function incReceiptQuery()
+    {
+        return IncRecord::query()
+            ->whereNotNull('cashier_approved_at')
+            ->where('status', '<>', 'cancelled');
+    }
+
     private function incRows(string $date): array
     {
-        $records = IncRecord::with(['student.course', 'subject:id,subject_code'])
+        $records = $this->incReceiptQuery()
+            ->with(['student.course', 'subject:id,subject_code'])
             ->whereDate('payment_date', $date)
-            ->whereNotNull('cashier_approved_at')
-            ->where('status', '<>', 'cancelled')
+            ->orderBy('id')
             ->get();
 
         $receipts = $records->groupBy(
@@ -569,7 +595,12 @@ class DailyCollectionController extends Controller
             $count = $group->count();
 
             return [
-                'id' => 'inc-' . $first->id,
+                // The lowest id in the receipt, never "whichever row the
+                // database handed back first". A reference built from row
+                // order is a different reference on the next query — which is
+                // how a receipt the cashier was looking at came back as "no
+                // longer on this day" the moment they tried to correct it.
+                'id' => 'inc-' . $group->min('id'),
                 'name' => $student ? $student->getFullNameAttribute() : 'Unknown Student',
                 'student_id_number' => $student->student_id_number ?? null,
                 'course_code' => ($student && $student->course) ? $student->course->course_code : 'N/A',
@@ -725,7 +756,8 @@ class DailyCollectionController extends Controller
                 $first = $group->first();
 
                 return [
-                    'id' => 'other-' . $first->id,
+                    // The lowest id in the receipt — see incRows.
+                    'id' => 'other-' . $group->min('id'),
                     'name' => $first->student_name,
                     'student_id_number' => $first->student_id_number,
                     'course_code' => $first->course ?: 'N/A',
