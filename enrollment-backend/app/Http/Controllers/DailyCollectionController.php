@@ -198,14 +198,14 @@ class DailyCollectionController extends Controller
      *
      * One O.R. can cover several charges — six INC subjects, or a COR and four
      * photocopies. The number belongs to the receipt, so it moves on every
-     * charge under it; the amounts belong to the charges one by one, so a
-     * total is only correctable where the receipt is a single charge. Dividing
-     * a corrected total back across several would be the system guessing at
-     * money, which it must never do.
+     * charge under it. The amounts belong to the charges one at a time, so
+     * they are corrected one at a time, by id: a corrected total handed back
+     * as one figure would have to be divided across the charges, and the
+     * system guessing at money is the one thing it must never do.
      *
-     * The two are corrected independently: send whichever was typed wrong and
-     * the other is left exactly as it stands, never rewritten with a value the
-     * browser happened to be holding.
+     * Everything is corrected independently: send whichever was typed wrong
+     * and the rest is left exactly as it stands, never rewritten with a value
+     * the browser happened to be holding.
      */
     public function update(Request $request): JsonResponse
     {
@@ -218,15 +218,21 @@ class DailyCollectionController extends Controller
             'or_number' => ['sometimes', 'nullable', 'string', 'max:50'],
             // A receipt worth nothing is a cancellation, which has its own door.
             'amount' => ['sometimes', 'numeric', 'min:0.01', 'max:9999999999'],
+            // The same correction for a receipt made of more than one charge,
+            // each named by its own id so nothing has to be divided up.
+            'amounts' => ['sometimes', 'array', 'min:1', 'max:100'],
+            'amounts.*.id' => ['required', 'integer'],
+            'amounts.*.amount' => ['required', 'numeric', 'min:0.01', 'max:9999999999'],
         ]);
 
         $setsOr = $request->has('or_number');
         $setsAmount = $request->has('amount');
+        $setsAmounts = $request->has('amounts');
 
-        if (!$setsOr && !$setsAmount) {
+        if (!$setsOr && !$setsAmount && !$setsAmounts) {
             return response()->json([
                 'success' => false,
-                'message' => 'Nothing to correct — neither the O.R. number nor the amount was changed.',
+                'message' => 'Nothing to correct — neither the O.R. number nor an amount was changed.',
             ], 422);
         }
 
@@ -254,29 +260,42 @@ class DailyCollectionController extends Controller
 
         $orNumber = trim((string) ($validated['or_number'] ?? ''));
         $orNumber = $orNumber === '' ? null : $orNumber;
-        $amount = $setsAmount ? round((float) $validated['amount'], 2) : null;
-        // Half a centavo apart is the same money typed twice, not a correction.
-        $amountMoved = $setsAmount && abs($amount - round((float) $row['amount'], 2)) > 0.004;
 
-        if ($amountMoved && $records->count() > 1) {
+        // A corrected amount per charge, by id. A receipt of one charge may
+        // send a bare `amount` instead; it means the same thing to that one.
+        $byCharge = collect($setsAmounts ? $validated['amounts'] : [])
+            ->mapWithKeys(fn ($entry) => [(int) $entry['id'] => round((float) $entry['amount'], 2)]);
+
+        if ($setsAmount) {
+            if ($records->count() > 1) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'O.R. ' . ($row['or_number'] ?: '—') . ' covers ' . $records->count()
+                        . ' charges, so an amount has to say which one it belongs to.',
+                ], 422);
+            }
+
+            $byCharge = collect([$records->first()->getKey() => round((float) $validated['amount'], 2)]);
+        }
+
+        $strays = $byCharge->keys()->diff($records->map->getKey());
+
+        if ($strays->isNotEmpty()) {
             return response()->json([
                 'success' => false,
-                'message' => 'O.R. ' . ($row['or_number'] ?: '—') . ' covers ' . $records->count()
-                    . ' charges and the amount shown is their total, so correcting it here would mean '
-                    . 'guessing which one was wrong. Cancel the receipt and write it again. The O.R. '
-                    . 'number on its own can still be corrected.',
+                'message' => 'Those charges are not on this receipt — reopen the day and try again.',
             ], 422);
         }
 
         try {
-            DB::transaction(function () use ($records, $amountColumn, $setsOr, $orNumber, $amount, $amountMoved) {
+            DB::transaction(function () use ($records, $amountColumn, $setsOr, $orNumber, $byCharge) {
                 foreach ($records as $record) {
                     if ($setsOr) {
                         $record->or_number = $orNumber;
                     }
 
-                    if ($amountMoved) {
-                        $record->{$amountColumn} = $amount;
+                    if ($byCharge->has($record->getKey())) {
+                        $record->{$amountColumn} = $byCharge[$record->getKey()];
                     }
 
                     // Saved one model at a time rather than in one statement so
@@ -295,7 +314,7 @@ class DailyCollectionController extends Controller
 
         $what = array_filter([
             $setsOr ? 'O.R. ' . ($orNumber ?: '—') : null,
-            $amountMoved ? 'amount ' . number_format($amount, 2) : null,
+            $byCharge->isNotEmpty() ? 'amount ' . number_format($byCharge->sum(), 2) : null,
         ]);
 
         return response()->json([
@@ -477,7 +496,10 @@ class DailyCollectionController extends Controller
                 'particulars' => $c->particulars,
                 'or_number' => $c->or_number,
                 'amount' => (float) $c->amount,
+                // A voided receipt is a record of what was, not something to
+                // correct — it has no charges left to name.
                 'charges' => 1,
+                'items' => [],
                 'kind' => $c->source,
                 'cancelled' => true,
                 'cancel_reason' => $c->reason,
@@ -502,19 +524,21 @@ class DailyCollectionController extends Controller
         return $paid->map(function (TermPayment $tp) use ($firstOfTerm) {
             $student = $tp->preEnrolledStudent;
             $isRegistration = ($firstOfTerm[$this->termKey($tp)] ?? null) === $tp->id;
+            $particulars = $this->termParticular($isRegistration, $tp->semester, $tp->school_year);
 
             return [
                 'id' => 'tp-' . $tp->id,
                 'name' => $student ? $student->getFullNameAttribute() : 'Unknown Student',
                 'student_id_number' => $student->student_id_number ?? null,
                 'course_code' => ($student && $student->course) ? $student->course->course_code : 'N/A',
-                'particulars' => $this->termParticular($isRegistration, $tp->semester, $tp->school_year),
+                'particulars' => $particulars,
                 'or_number' => $tp->or_number,
                 'amount' => (float) $tp->amount,
-                // How many charges this one receipt is made of. Only INC and
-                // counter charges ever collapse, but every row carries the
-                // count so a reader never has to know which ones can.
+                // How many charges this one receipt is made of, and what they
+                // are. Only INC and counter charges ever collapse, but every
+                // row carries both so nothing reading this has to know which.
                 'charges' => 1,
+                'items' => [['id' => $tp->id, 'label' => $particulars, 'amount' => (float) $tp->amount]],
                 'kind' => $isRegistration ? 'registration' : 'tuition',
             ];
         })->all();
@@ -529,7 +553,7 @@ class DailyCollectionController extends Controller
      */
     private function incRows(string $date): array
     {
-        $records = IncRecord::with(['student.course'])
+        $records = IncRecord::with(['student.course', 'subject:id,subject_code'])
             ->whereDate('payment_date', $date)
             ->whereNotNull('cashier_approved_at')
             ->where('status', '<>', 'cancelled')
@@ -554,6 +578,13 @@ class DailyCollectionController extends Controller
                 'or_number' => $first->or_number,
                 'amount' => round((float) $group->sum('amount'), 2),
                 'charges' => $count,
+                // The charges the receipt is made of, so a wrong figure can be
+                // corrected on the one it was typed on.
+                'items' => $group->map(fn (IncRecord $r) => [
+                    'id' => $r->id,
+                    'label' => $r->subject->subject_code ?? ('INC #' . $r->id),
+                    'amount' => (float) $r->amount,
+                ])->values()->all(),
                 'kind' => 'inc',
             ];
         })->values()->all();
@@ -571,19 +602,24 @@ class DailyCollectionController extends Controller
         return CredentialRequest::whereDate('payment_date', $date)
             ->where('amount', '>', 0)
             ->get()
-            ->map(fn (CredentialRequest $r) => [
-                'id' => 'cred-' . $r->id,
-                'name' => $r->student_name,
-                'student_id_number' => $r->student_id_number,
-                'course_code' => $r->course ?: 'N/A',
+            ->map(function (CredentialRequest $r) {
                 // The documents themselves, as the request lists them — that is
                 // what the fee was for, and what the student will ask about.
-                'particulars' => $this->credentialLabels($r) ?: ('Credential request ' . $r->request_number),
-                'or_number' => $r->or_number,
-                'amount' => (float) $r->amount,
-                'charges' => 1,
-                'kind' => 'credential',
-            ])->all();
+                $particulars = $this->credentialLabels($r) ?: ('Credential request ' . $r->request_number);
+
+                return [
+                    'id' => 'cred-' . $r->id,
+                    'name' => $r->student_name,
+                    'student_id_number' => $r->student_id_number,
+                    'course_code' => $r->course ?: 'N/A',
+                    'particulars' => $particulars,
+                    'or_number' => $r->or_number,
+                    'amount' => (float) $r->amount,
+                    'charges' => 1,
+                    'items' => [['id' => $r->id, 'label' => $particulars, 'amount' => (float) $r->amount]],
+                    'kind' => 'credential',
+                ];
+            })->all();
     }
 
     /** "Official Transcript of Records (3p), Certificate of Good Moral (1p)" */
@@ -620,15 +656,18 @@ class DailyCollectionController extends Controller
                     ->map(fn ($i) => trim(($i->fabricType->name ?? 'Fabric') . ' ' . rtrim(rtrim((string) $i->meters, '0'), '.') . 'm'))
                     ->implode(', ');
 
+                $particulars = 'Uniform fabric' . ($cuts !== '' ? ' — ' . $cuts : '');
+
                 return [
                     'id' => 'fabric-' . $p->id,
                     'name' => $p->student_name,
                     'student_id_number' => $p->student_id_number,
                     'course_code' => $p->course ?: 'N/A',
-                    'particulars' => 'Uniform fabric' . ($cuts !== '' ? ' — ' . $cuts : ''),
+                    'particulars' => $particulars,
                     'or_number' => $p->or_number,
                     'amount' => (float) $p->amount,
                     'charges' => 1,
+                    'items' => [['id' => $p->id, 'label' => $particulars, 'amount' => (float) $p->amount]],
                     'kind' => 'fabric',
                 ];
             })->all();
@@ -652,16 +691,18 @@ class DailyCollectionController extends Controller
             ->get()
             ->map(function (IdCardIssuance $c) {
                 $student = $c->student;
+                $particulars = 'ID card' . ($c->reason ? ' (' . $c->reason . ')' : '');
 
                 return [
                     'id' => 'idcard-' . $c->id,
                     'name' => $student ? $student->getFullNameAttribute() : 'Unknown Student',
                     'student_id_number' => $student->student_id_number ?? null,
                     'course_code' => ($student && $student->course) ? $student->course->course_code : 'N/A',
-                    'particulars' => 'ID card' . ($c->reason ? ' (' . $c->reason . ')' : ''),
+                    'particulars' => $particulars,
                     'or_number' => $c->or_number,
                     'amount' => (float) $c->fee,
                     'charges' => 1,
+                    'items' => [['id' => $c->id, 'label' => $particulars, 'amount' => (float) $c->fee]],
                     'kind' => 'id_card',
                 ];
             })->all();
@@ -694,6 +735,11 @@ class DailyCollectionController extends Controller
                     'or_number' => $first->or_number,
                     'amount' => round((float) $group->sum('amount'), 2),
                     'charges' => $group->count(),
+                    'items' => $group->map(fn (OtherCollection $c) => [
+                        'id' => $c->id,
+                        'label' => $c->quantity > 1 ? "{$c->particulars} x{$c->quantity}" : $c->particulars,
+                        'amount' => (float) $c->amount,
+                    ])->values()->all(),
                     'kind' => 'other',
                 ];
             })->values()->all();
@@ -709,16 +755,18 @@ class DailyCollectionController extends Controller
             ->map(function (IdSupplyIssuance $s) {
                 $student = $s->student;
                 $name = $s->item->name ?? 'ID supply';
+                $particulars = $s->quantity > 1 ? "{$name} x{$s->quantity}" : $name;
 
                 return [
                     'id' => 'idsupply-' . $s->id,
                     'name' => $student ? $student->getFullNameAttribute() : 'Unknown Student',
                     'student_id_number' => $student->student_id_number ?? null,
                     'course_code' => ($student && $student->course) ? $student->course->course_code : 'N/A',
-                    'particulars' => $s->quantity > 1 ? "{$name} x{$s->quantity}" : $name,
+                    'particulars' => $particulars,
                     'or_number' => $s->or_number,
                     'amount' => (float) $s->amount,
                     'charges' => 1,
+                    'items' => [['id' => $s->id, 'label' => $particulars, 'amount' => (float) $s->amount]],
                     'kind' => 'id_supply',
                 ];
             })->all();

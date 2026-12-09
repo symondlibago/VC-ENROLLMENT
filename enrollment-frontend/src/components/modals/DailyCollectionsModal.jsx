@@ -214,19 +214,31 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
    */
   const editChanges = useMemo(() => {
     if (!editing) return null;
+
     const orMoved = editing.or.trim() !== String(editing.row.or_number ?? '').trim();
-    const typed = Number(editing.amount);
-    const amountMoved = editing.amount.trim() !== ''
-      && Number.isFinite(typed)
-      && Math.abs(typed - Number(editing.row.amount || 0)) > 0.004;
-    return { orMoved, amountMoved, amount: typed };
+
+    // Each charge is corrected on its own line, so a receipt covering six INC
+    // subjects fixes the one that was mistyped and leaves the other five.
+    const amounts = editing.charges
+      .map((c) => ({ id: c.id, typed: c.amount.trim(), value: Number(c.amount) }))
+      .filter((c) => c.typed !== '' && Number.isFinite(c.value));
+
+    const moved = amounts.filter((c) => {
+      const was = editing.charges.find((x) => x.id === c.id)?.was ?? 0;
+      return Math.abs(c.value - Number(was)) > 0.004;
+    });
+
+    const blank = editing.charges.some((c) => c.amount.trim() === '' || !Number.isFinite(Number(c.amount)));
+    const total = amounts.reduce((sum, c) => sum + c.value, 0);
+
+    return { orMoved, moved, blank, total };
   }, [editing]);
 
-  /** Write whichever field moved, then reload so the totals are the server's. */
+  /** Write whichever fields moved, then reload so the totals are the server's. */
   const confirmEdit = async () => {
-    if (!editChanges?.orMoved && !editChanges?.amountMoved) return;
+    if (!editChanges?.orMoved && !editChanges?.moved.length) return;
 
-    if (editChanges.amountMoved && editChanges.amount <= 0) {
+    if (editChanges.blank || editChanges.moved.some((c) => c.value <= 0)) {
       setEditing((e) => ({ ...e, error: 'Give the amount actually received. To void the receipt, use Cancel.' }));
       return;
     }
@@ -237,7 +249,9 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
         date,
         reference: editing.row.id,
         ...(editChanges.orMoved ? { or_number: editing.or.trim() } : {}),
-        ...(editChanges.amountMoved ? { amount: editChanges.amount } : {}),
+        ...(editChanges.moved.length
+          ? { amounts: editChanges.moved.map((c) => ({ id: c.id, amount: c.value })) }
+          : {}),
       });
       setEditing(null);
       fetchData(date);
@@ -478,7 +492,14 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                                   onClick={() => setEditing({
                                     row: r,
                                     or: r.or_number ?? '',
-                                    amount: String(r.amount ?? ''),
+                                    // One line per charge, so the figure that
+                                    // was mistyped is the figure that is fixed.
+                                    charges: (r.items || []).map((it) => ({
+                                      id: it.id,
+                                      label: it.label,
+                                      was: it.amount,
+                                      amount: String(it.amount ?? ''),
+                                    })),
                                     busy: false,
                                     error: null,
                                   })}
@@ -623,36 +644,76 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                               focus:border-(--dominant-red) focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none"
                           />
                         </div>
-                        <div className="w-40">
-                          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
-                            Amount
-                          </label>
-                          <div className="relative">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">₱</span>
-                            <input
-                              type="number" step="0.01" min="0.01" inputMode="decimal"
-                              value={editing.amount}
-                              disabled={(editing.row.charges || 1) > 1}
-                              onChange={(e) => setEditing((v) => ({ ...v, amount: e.target.value, error: null }))}
-                              onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
-                              className="w-full h-9 pl-7 pr-3 text-sm text-right tabular-nums border border-gray-300
-                                rounded-lg bg-white focus:border-(--dominant-red) focus:ring-2
-                                focus:ring-(--dominant-red)/20 focus:outline-none
-                                disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
-                            />
+                        {/* A receipt of one charge is one field, which is the
+                            usual case; a receipt of several gets one each. */}
+                        {editing.charges.length === 1 && (
+                          <div className="w-40">
+                            <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                              Amount
+                            </label>
+                            <div className="relative">
+                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">₱</span>
+                              <input
+                                type="number" step="0.01" min="0.01" inputMode="decimal"
+                                value={editing.charges[0].amount}
+                                onChange={(e) => setEditing((v) => ({
+                                  ...v,
+                                  charges: [{ ...v.charges[0], amount: e.target.value }],
+                                  error: null,
+                                }))}
+                                onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
+                                className="w-full h-9 pl-7 pr-3 text-sm text-right tabular-nums border border-gray-300
+                                  rounded-lg bg-white focus:border-(--dominant-red) focus:ring-2
+                                  focus:ring-(--dominant-red)/20 focus:outline-none"
+                              />
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
 
-                      {/* The amount is only the receipt's own where the receipt
-                          is one charge. Said here rather than refused on save. */}
+                      {editing.charges.length > 1 && (
+                        <div>
+                          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                            Amounts — this O.R. covers {editing.charges.length} charges
+                          </label>
+                          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                            {editing.charges.map((c, idx) => (
+                              <div key={c.id} className="flex items-center gap-2">
+                                <span className="flex-1 text-sm text-gray-600 truncate" title={c.label}>
+                                  {c.label}
+                                </span>
+                                <div className="relative w-32 shrink-0">
+                                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">₱</span>
+                                  <input
+                                    type="number" step="0.01" min="0.01" inputMode="decimal"
+                                    value={c.amount}
+                                    onChange={(e) => setEditing((v) => ({
+                                      ...v,
+                                      charges: v.charges.map((x, i) =>
+                                        i === idx ? { ...x, amount: e.target.value } : x),
+                                      error: null,
+                                    }))}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
+                                    className="w-full h-9 pl-7 pr-3 text-sm text-right tabular-nums border
+                                      border-gray-300 rounded-lg bg-white focus:border-(--dominant-red)
+                                      focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none"
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-100
+                            text-sm font-semibold text-gray-700">
+                            <span>Receipt total</span>
+                            <span className="tabular-nums">{peso(editChanges?.total ?? 0)}</span>
+                          </div>
+                        </div>
+                      )}
+
                       <p className="text-xs text-gray-500">
-                        {(editing.row.charges || 1) > 1
-                          ? `This O.R. covers ${editing.row.charges} charges and the amount shown is their
-                             total, so only the number can be corrected here — it moves on all of them.
-                             To fix the money, cancel the receipt and write it again.`
-                          : `Change whichever was typed wrong — the other is left exactly as it is.
-                             A blank O.R. files the receipt as an online payment.`}
+                        Change whichever was typed wrong — anything you leave alone is left exactly as it is.
+                        The O.R. number moves on every charge under it. A blank O.R. files the receipt as an
+                        online payment.
                       </p>
 
                       {editing.error && <p className="text-xs text-red-600">{editing.error}</p>}
@@ -669,7 +730,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                       </button>
                       <button
                         onClick={confirmEdit}
-                        disabled={editing.busy || (!editChanges?.orMoved && !editChanges?.amountMoved)}
+                        disabled={editing.busy || (!editChanges?.orMoved && !editChanges?.moved.length)}
                         className="h-9 px-3.5 rounded-lg bg-(--dominant-red) hover:bg-red-800 text-white text-sm
                           font-semibold inline-flex items-center gap-2 disabled:opacity-50
                           disabled:cursor-not-allowed cursor-pointer"
