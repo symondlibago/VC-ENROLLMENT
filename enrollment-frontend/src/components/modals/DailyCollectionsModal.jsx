@@ -205,20 +205,39 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
     }
   };
 
-  /** Write the corrected O.R. and amount, then reload so the totals are the server's. */
+  /**
+   * What the correction dialog would actually change.
+   *
+   * The two fields are independent — a wrong amount and a wrong O.R. are
+   * different mistakes — so only the one that moved is sent, and a field left
+   * alone is never rewritten with the value the browser happened to hold.
+   */
+  const editChanges = useMemo(() => {
+    if (!editing) return null;
+    const orMoved = editing.or.trim() !== String(editing.row.or_number ?? '').trim();
+    const typed = Number(editing.amount);
+    const amountMoved = editing.amount.trim() !== ''
+      && Number.isFinite(typed)
+      && Math.abs(typed - Number(editing.row.amount || 0)) > 0.004;
+    return { orMoved, amountMoved, amount: typed };
+  }, [editing]);
+
+  /** Write whichever field moved, then reload so the totals are the server's. */
   const confirmEdit = async () => {
-    const amount = Number(editing?.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!editChanges?.orMoved && !editChanges?.amountMoved) return;
+
+    if (editChanges.amountMoved && editChanges.amount <= 0) {
       setEditing((e) => ({ ...e, error: 'Give the amount actually received. To void the receipt, use Cancel.' }));
       return;
     }
+
     setEditing((e) => ({ ...e, busy: true, error: null }));
     try {
       await paymentAPI.correctCollection({
         date,
         reference: editing.row.id,
-        or_number: editing.or.trim(),
-        amount,
+        ...(editChanges.orMoved ? { or_number: editing.or.trim() } : {}),
+        ...(editChanges.amountMoved ? { amount: editChanges.amount } : {}),
       });
       setEditing(null);
       fetchData(date);
@@ -613,19 +632,27 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                             <input
                               type="number" step="0.01" min="0.01" inputMode="decimal"
                               value={editing.amount}
+                              disabled={(editing.row.charges || 1) > 1}
                               onChange={(e) => setEditing((v) => ({ ...v, amount: e.target.value, error: null }))}
                               onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
                               className="w-full h-9 pl-7 pr-3 text-sm text-right tabular-nums border border-gray-300
                                 rounded-lg bg-white focus:border-(--dominant-red) focus:ring-2
-                                focus:ring-(--dominant-red)/20 focus:outline-none"
+                                focus:ring-(--dominant-red)/20 focus:outline-none
+                                disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
                             />
                           </div>
                         </div>
                       </div>
 
+                      {/* The amount is only the receipt's own where the receipt
+                          is one charge. Said here rather than refused on save. */}
                       <p className="text-xs text-gray-500">
-                        The number changes on every charge this O.R. covers, so the receipt stays whole.
-                        A receipt covering several charges keeps its total — cancel and rewrite that one.
+                        {(editing.row.charges || 1) > 1
+                          ? `This O.R. covers ${editing.row.charges} charges and the amount shown is their
+                             total, so only the number can be corrected here — it moves on all of them.
+                             To fix the money, cancel the receipt and write it again.`
+                          : `Change whichever was typed wrong — the other is left exactly as it is.
+                             A blank O.R. files the receipt as an online payment.`}
                       </p>
 
                       {editing.error && <p className="text-xs text-red-600">{editing.error}</p>}
@@ -642,9 +669,10 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                       </button>
                       <button
                         onClick={confirmEdit}
-                        disabled={editing.busy}
+                        disabled={editing.busy || (!editChanges?.orMoved && !editChanges?.amountMoved)}
                         className="h-9 px-3.5 rounded-lg bg-(--dominant-red) hover:bg-red-800 text-white text-sm
-                          font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                          font-semibold inline-flex items-center gap-2 disabled:opacity-50
+                          disabled:cursor-not-allowed cursor-pointer"
                       >
                         {editing.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                         {editing.busy ? 'Saving…' : 'Save correction'}

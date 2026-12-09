@@ -202,17 +202,33 @@ class DailyCollectionController extends Controller
      * total is only correctable where the receipt is a single charge. Dividing
      * a corrected total back across several would be the system guessing at
      * money, which it must never do.
+     *
+     * The two are corrected independently: send whichever was typed wrong and
+     * the other is left exactly as it stands, never rewritten with a value the
+     * browser happened to be holding.
      */
     public function update(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'date' => ['required', 'date'],
             'reference' => ['required', 'string', 'max:60'],
-            // Blank is meaningful — it is how an online payment is filed.
-            'or_number' => ['nullable', 'string', 'max:50'],
+            // Both are optional and neither defaults: a field that is absent is
+            // one nobody touched. Present-but-blank is still meaningful for the
+            // O.R., since that is how an online payment is filed.
+            'or_number' => ['sometimes', 'nullable', 'string', 'max:50'],
             // A receipt worth nothing is a cancellation, which has its own door.
-            'amount' => ['required', 'numeric', 'min:0.01', 'max:9999999999'],
+            'amount' => ['sometimes', 'numeric', 'min:0.01', 'max:9999999999'],
         ]);
+
+        $setsOr = $request->has('or_number');
+        $setsAmount = $request->has('amount');
+
+        if (!$setsOr && !$setsAmount) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Nothing to correct — neither the O.R. number nor the amount was changed.',
+            ], 422);
+        }
 
         $date = date('Y-m-d', strtotime($validated['date']));
         $reference = $validated['reference'];
@@ -236,11 +252,11 @@ class DailyCollectionController extends Controller
             ], 404);
         }
 
-        $amount = round((float) $validated['amount'], 2);
         $orNumber = trim((string) ($validated['or_number'] ?? ''));
         $orNumber = $orNumber === '' ? null : $orNumber;
+        $amount = $setsAmount ? round((float) $validated['amount'], 2) : null;
         // Half a centavo apart is the same money typed twice, not a correction.
-        $amountMoved = abs($amount - round((float) $row['amount'], 2)) > 0.004;
+        $amountMoved = $setsAmount && abs($amount - round((float) $row['amount'], 2)) > 0.004;
 
         if ($amountMoved && $records->count() > 1) {
             return response()->json([
@@ -253,9 +269,11 @@ class DailyCollectionController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($records, $amountColumn, $orNumber, $amount, $amountMoved) {
+            DB::transaction(function () use ($records, $amountColumn, $setsOr, $orNumber, $amount, $amountMoved) {
                 foreach ($records as $record) {
-                    $record->or_number = $orNumber;
+                    if ($setsOr) {
+                        $record->or_number = $orNumber;
+                    }
 
                     if ($amountMoved) {
                         $record->{$amountColumn} = $amount;
@@ -275,9 +293,14 @@ class DailyCollectionController extends Controller
             ], 500);
         }
 
+        $what = array_filter([
+            $setsOr ? 'O.R. ' . ($orNumber ?: '—') : null,
+            $amountMoved ? 'amount ' . number_format($amount, 2) : null,
+        ]);
+
         return response()->json([
             'success' => true,
-            'message' => 'O.R. ' . ($orNumber ?: '—') . ' updated.',
+            'message' => 'Receipt updated — ' . implode(', ', $what) . '.',
         ]);
     }
 
@@ -454,6 +477,7 @@ class DailyCollectionController extends Controller
                 'particulars' => $c->particulars,
                 'or_number' => $c->or_number,
                 'amount' => (float) $c->amount,
+                'charges' => 1,
                 'kind' => $c->source,
                 'cancelled' => true,
                 'cancel_reason' => $c->reason,
@@ -487,6 +511,10 @@ class DailyCollectionController extends Controller
                 'particulars' => $this->termParticular($isRegistration, $tp->semester, $tp->school_year),
                 'or_number' => $tp->or_number,
                 'amount' => (float) $tp->amount,
+                // How many charges this one receipt is made of. Only INC and
+                // counter charges ever collapse, but every row carries the
+                // count so a reader never has to know which ones can.
+                'charges' => 1,
                 'kind' => $isRegistration ? 'registration' : 'tuition',
             ];
         })->all();
@@ -525,6 +553,7 @@ class DailyCollectionController extends Controller
                 'particulars' => $count . ' INC Subject',
                 'or_number' => $first->or_number,
                 'amount' => round((float) $group->sum('amount'), 2),
+                'charges' => $count,
                 'kind' => 'inc',
             ];
         })->values()->all();
@@ -552,6 +581,7 @@ class DailyCollectionController extends Controller
                 'particulars' => $this->credentialLabels($r) ?: ('Credential request ' . $r->request_number),
                 'or_number' => $r->or_number,
                 'amount' => (float) $r->amount,
+                'charges' => 1,
                 'kind' => 'credential',
             ])->all();
     }
@@ -598,6 +628,7 @@ class DailyCollectionController extends Controller
                     'particulars' => 'Uniform fabric' . ($cuts !== '' ? ' — ' . $cuts : ''),
                     'or_number' => $p->or_number,
                     'amount' => (float) $p->amount,
+                    'charges' => 1,
                     'kind' => 'fabric',
                 ];
             })->all();
@@ -630,6 +661,7 @@ class DailyCollectionController extends Controller
                     'particulars' => 'ID card' . ($c->reason ? ' (' . $c->reason . ')' : ''),
                     'or_number' => $c->or_number,
                     'amount' => (float) $c->fee,
+                    'charges' => 1,
                     'kind' => 'id_card',
                 ];
             })->all();
@@ -661,6 +693,7 @@ class DailyCollectionController extends Controller
                         ->implode(', '),
                     'or_number' => $first->or_number,
                     'amount' => round((float) $group->sum('amount'), 2),
+                    'charges' => $group->count(),
                     'kind' => 'other',
                 ];
             })->values()->all();
@@ -685,6 +718,7 @@ class DailyCollectionController extends Controller
                     'particulars' => $s->quantity > 1 ? "{$name} x{$s->quantity}" : $name,
                     'or_number' => $s->or_number,
                     'amount' => (float) $s->amount,
+                    'charges' => 1,
                     'kind' => 'id_supply',
                 ];
             })->all();

@@ -1280,14 +1280,13 @@ export const paymentAPI = {
     }
   },
 
-  // Fix an O.R. number or an amount typed wrong at the window. The number
-  // moves on every charge under the receipt; the amount only where the
-  // receipt is a single charge.
-  correctCollection: async ({ date, reference, or_number, amount }) => {
+  // Fix an O.R. number or an amount typed wrong at the window. Pass only the
+  // field that moved: one left out is one the server leaves exactly as it is.
+  // The number moves on every charge under the receipt; the amount only where
+  // the receipt is a single charge.
+  correctCollection: async (payload) => {
     try {
-      const response = await api.post('/term-payments/correct', {
-        date, reference, or_number, amount,
-      });
+      const response = await api.post('/term-payments/correct', payload);
       return response.data;
     } catch (error) {
       throw error.response?.data || { success: false, message: 'Failed to update that receipt' };
