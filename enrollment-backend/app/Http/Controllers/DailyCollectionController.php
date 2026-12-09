@@ -49,16 +49,7 @@ class DailyCollectionController extends Controller
         $validated = $request->validate(['date' => ['required', 'date']]);
         $date = date('Y-m-d', strtotime($validated['date']));
 
-        $rows = array_merge(
-            $this->termPaymentRows($date),
-            $this->incRows($date),
-            $this->credentialRows($date),
-            $this->fabricRows($date),
-            $this->idCardRows($date),
-            $this->idSupplyRows($date),
-            $this->otherCollectionRows($date),
-            $this->cancelledRows($date),
-        );
+        $rows = array_merge($this->liveRows($date), $this->cancelledRows($date));
         usort($rows, [$this, 'byReceiptNumber']);
 
         $deposit = DailyDeposit::where('collection_date', $date)->first();
@@ -149,15 +140,7 @@ class DailyCollectionController extends Controller
         $date = date('Y-m-d', strtotime($validated['date']));
         $reference = $validated['reference'];
 
-        $row = collect(array_merge(
-            $this->termPaymentRows($date),
-            $this->incRows($date),
-            $this->credentialRows($date),
-            $this->fabricRows($date),
-            $this->idCardRows($date),
-            $this->idSupplyRows($date),
-            $this->otherCollectionRows($date),
-        ))->firstWhere('id', $reference);
+        $row = collect($this->liveRows($date))->firstWhere('id', $reference);
 
         if (!$row) {
             return response()->json([
@@ -203,6 +186,173 @@ class DailyCollectionController extends Controller
             'success' => true,
             'message' => 'O.R. ' . ($row['or_number'] ?: '—') . ' cancelled. It stays on the day\'s list, counting nothing.',
         ]);
+    }
+
+    /**
+     * Correct the O.R. number or the amount on a receipt already written.
+     *
+     * Both are typed by hand at the window and a wrong one is usually found at
+     * the end of the day, against the drawer. Without this the only remedy is
+     * to void the receipt and write it again, which burns an O.R. and leaves a
+     * cancelled line on a day where nothing was actually cancelled.
+     *
+     * One O.R. can cover several charges — six INC subjects, or a COR and four
+     * photocopies. The number belongs to the receipt, so it moves on every
+     * charge under it; the amounts belong to the charges one by one, so a
+     * total is only correctable where the receipt is a single charge. Dividing
+     * a corrected total back across several would be the system guessing at
+     * money, which it must never do.
+     */
+    public function update(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => ['required', 'date'],
+            'reference' => ['required', 'string', 'max:60'],
+            // Blank is meaningful — it is how an online payment is filed.
+            'or_number' => ['nullable', 'string', 'max:50'],
+            // A receipt worth nothing is a cancellation, which has its own door.
+            'amount' => ['required', 'numeric', 'min:0.01', 'max:9999999999'],
+        ]);
+
+        $date = date('Y-m-d', strtotime($validated['date']));
+        $reference = $validated['reference'];
+
+        $row = collect($this->liveRows($date))->firstWhere('id', $reference);
+
+        if (!$row) {
+            return response()->json([
+                'success' => false,
+                'message' => 'That receipt is no longer on this day — it may have been cancelled.',
+            ], 404);
+        }
+
+        [$source, $id] = array_pad(explode('-', $reference, 2), 2, null);
+        [$records, $amountColumn] = $this->receiptRecords($source, (int) $id, $date);
+
+        if ($records->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'That receipt could not be found to correct.',
+            ], 404);
+        }
+
+        $amount = round((float) $validated['amount'], 2);
+        $orNumber = trim((string) ($validated['or_number'] ?? ''));
+        $orNumber = $orNumber === '' ? null : $orNumber;
+        // Half a centavo apart is the same money typed twice, not a correction.
+        $amountMoved = abs($amount - round((float) $row['amount'], 2)) > 0.004;
+
+        if ($amountMoved && $records->count() > 1) {
+            return response()->json([
+                'success' => false,
+                'message' => 'O.R. ' . ($row['or_number'] ?: '—') . ' covers ' . $records->count()
+                    . ' charges and the amount shown is their total, so correcting it here would mean '
+                    . 'guessing which one was wrong. Cancel the receipt and write it again. The O.R. '
+                    . 'number on its own can still be corrected.',
+            ], 422);
+        }
+
+        try {
+            DB::transaction(function () use ($records, $amountColumn, $orNumber, $amount, $amountMoved) {
+                foreach ($records as $record) {
+                    $record->or_number = $orNumber;
+
+                    if ($amountMoved) {
+                        $record->{$amountColumn} = $amount;
+                    }
+
+                    // Saved one model at a time rather than in one statement so
+                    // the correction is seen — a hand-edited amount is exactly
+                    // the kind of thing the activity history exists for.
+                    $record->save();
+                }
+            });
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Could not correct that receipt. Nothing was changed.',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'O.R. ' . ($orNumber ?: '—') . ' updated.',
+        ]);
+    }
+
+    /**
+     * Every record a receipt is made of, and the column its money sits in.
+     *
+     * A receipt is one row in most of these tables and several in two of them,
+     * so this is the one place that knows the difference — a correction works
+     * on the receipt, not on whichever row happened to be named by the list.
+     *
+     * @return array{0: \Illuminate\Support\Collection, 1: string}
+     */
+    private function receiptRecords(string $source, int $id, string $date): array
+    {
+        // A receipt filed without an O.R. — an online payment — has to be
+        // matched on null rather than compared to it, or it matches nothing.
+        $sameOr = fn ($query, $value) => $value === null || $value === ''
+            ? $query->whereNull('or_number')
+            : $query->where('or_number', $value);
+
+        switch ($source) {
+            case 'tp':
+                return [TermPayment::whereKey($id)->get(), 'amount'];
+
+            case 'cred':
+                return [CredentialRequest::whereKey($id)->get(), 'amount'];
+
+            case 'fabric':
+                return [FabricPurchase::whereKey($id)->get(), 'amount'];
+
+            case 'idcard':
+                return [IdCardIssuance::whereKey($id)->get(), 'fee'];
+
+            case 'idsupply':
+                return [IdSupplyIssuance::whereKey($id)->get(), 'amount'];
+
+            case 'inc':
+                $first = IncRecord::find($id);
+
+                return [$first
+                    ? $sameOr(
+                        IncRecord::where('pre_enrolled_student_id', $first->pre_enrolled_student_id)
+                            ->whereDate('payment_date', $date),
+                        $first->or_number
+                    )->get()
+                    : collect(), 'amount'];
+
+            case 'other':
+                $first = OtherCollection::find($id);
+
+                return [$first
+                    ? $sameOr(
+                        OtherCollection::where('student_name', $first->student_name)
+                            ->whereDate('collection_date', $date),
+                        $first->or_number
+                    )->get()
+                    : collect(), 'amount'];
+
+            default:
+                return [collect(), 'amount'];
+        }
+    }
+
+    /** Every receipt actually written that day, before any cancellations. */
+    private function liveRows(string $date): array
+    {
+        return array_merge(
+            $this->termPaymentRows($date),
+            $this->incRows($date),
+            $this->credentialRows($date),
+            $this->fabricRows($date),
+            $this->idCardRows($date),
+            $this->idSupplyRows($date),
+            $this->otherCollectionRows($date),
+        );
     }
 
     /**

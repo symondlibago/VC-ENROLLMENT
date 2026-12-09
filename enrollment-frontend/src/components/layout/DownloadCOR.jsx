@@ -65,6 +65,15 @@ const DownloadCOR = ({ student, subjectsWithSchedules, paymentData, termPayments
       doc.text('Scholarship:', margin, y);
       const scholarText = (student.scholarship || 'N/A');
       doc.text(scholarText, margin + 30, y);
+      y += 3.5;
+      // The term this registration is for. Written on both copies, because a
+      // student keeps a COR from every term and they are otherwise identical
+      // on their face — only the subjects differ.
+      doc.text('Semester:', margin, y);
+      doc.text(student.semester || 'N/A', margin + 30, y);
+      y += 3.5;
+      doc.text('School Year:', margin, y);
+      doc.text(student.school_year || 'N/A', margin + 30, y);
       return y;
     };
 

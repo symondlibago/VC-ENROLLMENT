@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, CalendarDays, ChevronLeft, ChevronRight, Wallet, Users, Loader2, Ban,
-  FileText, Sheet, Check, Globe,
+  FileText, Sheet, Check, Globe, Pencil,
 } from 'lucide-react';
 import { paymentAPI } from '../../services/api';
 import CustomCalendar from '../layout/CustomCalendar';
@@ -74,6 +74,9 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
   // The receipt being voided, and why. A cancellation is not undoable from
   // here, so it is never one click away.
   const [voiding, setVoiding] = useState(null); // { row, reason, busy, error }
+  // The receipt being corrected. Both figures are typed by hand at the window,
+  // so both are fixable here rather than by voiding a good receipt.
+  const [editing, setEditing] = useState(null); // { row, or, amount, busy, error }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -199,6 +202,28 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
       fetchData(date);
     } catch (err) {
       setVoiding((v) => ({ ...v, busy: false, error: err?.message || 'Could not cancel that receipt.' }));
+    }
+  };
+
+  /** Write the corrected O.R. and amount, then reload so the totals are the server's. */
+  const confirmEdit = async () => {
+    const amount = Number(editing?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setEditing((e) => ({ ...e, error: 'Give the amount actually received. To void the receipt, use Cancel.' }));
+      return;
+    }
+    setEditing((e) => ({ ...e, busy: true, error: null }));
+    try {
+      await paymentAPI.correctCollection({
+        date,
+        reference: editing.row.id,
+        or_number: editing.or.trim(),
+        amount,
+      });
+      setEditing(null);
+      fetchData(date);
+    } catch (err) {
+      setEditing((e) => ({ ...e, busy: false, error: err?.message || 'Could not update that receipt.' }));
     }
   };
 
@@ -368,7 +393,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                       <th className="px-3 py-3 font-semibold">Particulars</th>
                       <th className="px-3 py-3 font-semibold w-28">O.R. No.</th>
                       <th className="px-3 py-3 font-semibold text-right w-36">Amount</th>
-                      <th className="px-6 py-3 font-semibold text-center w-28">Action</th>
+                      <th className="px-6 py-3 font-semibold text-center w-36">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -429,16 +454,34 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                                 Cancelled
                               </span>
                             ) : (
-                              <button
-                                onClick={() => setVoiding({ row: r, reason: '', busy: false, error: null })}
-                                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-gray-200
-                                  bg-white text-xs font-medium text-gray-600 hover:border-red-300 hover:bg-red-50
-                                  hover:text-red-700 transition-colors cursor-pointer whitespace-nowrap"
-                                title="Cancel this receipt — the O.R. stays on the list"
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                                Cancel
-                              </button>
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  onClick={() => setEditing({
+                                    row: r,
+                                    or: r.or_number ?? '',
+                                    amount: String(r.amount ?? ''),
+                                    busy: false,
+                                    error: null,
+                                  })}
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-gray-200
+                                    bg-white text-gray-500 hover:border-(--dominant-red) hover:bg-(--whitish-pink)
+                                    hover:text-(--dominant-red) transition-colors cursor-pointer"
+                                  title="Correct the O.R. number or the amount"
+                                  aria-label="Correct this receipt"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => setVoiding({ row: r, reason: '', busy: false, error: null })}
+                                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-gray-200
+                                    bg-white text-xs font-medium text-gray-600 hover:border-red-300 hover:bg-red-50
+                                    hover:text-red-700 transition-colors cursor-pointer whitespace-nowrap"
+                                  title="Cancel this receipt — the O.R. stays on the list"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                  Cancel
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -511,6 +554,107 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                 <span className="text-2xl font-extrabold text-(--dominant-red)">{peso(grandTotal)}</span>
               </div>
             </div>
+            {/* Correcting what was typed at the window. Both figures are shown
+                as they stand so the change made is visible before it is made. */}
+            <AnimatePresence>
+              {editing && (
+                <motion.div
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 rounded-2xl p-4"
+                  onMouseDown={(e) => { if (e.target === e.currentTarget && !editing.busy) setEditing(null); }}
+                >
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                    transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                    className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden"
+                    role="dialog" aria-modal="true" aria-label="Correct this receipt"
+                  >
+                    <div className="px-6 py-4 bg-(--dominant-red) text-white">
+                      <h3 className="text-lg font-bold flex items-center">
+                        <Pencil className="w-5 h-5 mr-2" />
+                        Correct this receipt
+                      </h3>
+                    </div>
+
+                    <div className="px-6 py-5 space-y-4">
+                      <div className="text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5">
+                        <div className="font-semibold text-gray-900 uppercase">{editing.row.name}</div>
+                        <div className="text-gray-600 mt-0.5">{editing.row.particulars}</div>
+                        <div className="flex items-center justify-between mt-1.5 text-gray-500">
+                          <span className="font-mono">Was O.R. {editing.row.or_number || '—'}</span>
+                          <span className="font-bold text-gray-900">{peso(editing.row.amount)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-3">
+                        <div className="flex-1">
+                          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                            O.R. No.
+                          </label>
+                          <input
+                            autoFocus
+                            value={editing.or}
+                            onChange={(e) => setEditing((v) => ({ ...v, or: e.target.value, error: null }))}
+                            onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
+                            placeholder="Leave blank if paid online"
+                            className="w-full h-9 px-3 text-sm font-mono border border-gray-300 rounded-lg bg-white
+                              focus:border-(--dominant-red) focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none"
+                          />
+                        </div>
+                        <div className="w-40">
+                          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
+                            Amount
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">₱</span>
+                            <input
+                              type="number" step="0.01" min="0.01" inputMode="decimal"
+                              value={editing.amount}
+                              onChange={(e) => setEditing((v) => ({ ...v, amount: e.target.value, error: null }))}
+                              onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
+                              className="w-full h-9 pl-7 pr-3 text-sm text-right tabular-nums border border-gray-300
+                                rounded-lg bg-white focus:border-(--dominant-red) focus:ring-2
+                                focus:ring-(--dominant-red)/20 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-gray-500">
+                        The number changes on every charge this O.R. covers, so the receipt stays whole.
+                        A receipt covering several charges keeps its total — cancel and rewrite that one.
+                      </p>
+
+                      {editing.error && <p className="text-xs text-red-600">{editing.error}</p>}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 px-6 py-4 bg-gray-50">
+                      <button
+                        onClick={() => setEditing(null)}
+                        disabled={editing.busy}
+                        className="h-9 px-3.5 rounded-lg border border-gray-200 bg-white text-sm font-medium
+                          text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                      >
+                        Leave it
+                      </button>
+                      <button
+                        onClick={confirmEdit}
+                        disabled={editing.busy}
+                        className="h-9 px-3.5 rounded-lg bg-(--dominant-red) hover:bg-red-800 text-white text-sm
+                          font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {editing.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                        {editing.busy ? 'Saving…' : 'Save correction'}
+                      </button>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Voiding a receipt reverts the collection behind it and cannot
                 be undone here, so it asks — and asks why. */}
             <AnimatePresence>

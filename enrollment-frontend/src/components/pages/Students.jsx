@@ -708,6 +708,10 @@ const StudentPage = ({ students, sections, courses, searchTerm, setSearchTerm, c
     const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [page, setPage] = useState(1);
     const [exporting, setExporting] = useState(false);
+    // Which term's grades the export pulls. Separate from the Semester filter
+    // above, which decides who is *listed* — a student now in 2nd Semester
+    // would be filtered off the page, and their 1st Semester record with them.
+    const [exportSemester, setExportSemester] = useState('current');
     const [clearing, setClearing] = useState(false);
     // The selected students waiting on a yes before their sections go
     const [confirmClear, setConfirmClear] = useState(null);
@@ -749,15 +753,37 @@ const StudentPage = ({ students, sections, courses, searchTerm, setSearchTerm, c
       });
     }, [students]);
 
+    // "Current term" keeps the old behaviour — each student's own term, which
+    // differs between them. Naming a semester overrides it for everyone, and
+    // the School Year filter above narrows it further when one is chosen.
+    const exportSemesterOptions = useMemo(
+      () => [{ label: 'Current term', value: 'current' }, ...semesterOptions.filter(o => o.value !== 'all')],
+      [semesterOptions]
+    );
+
+    /** What the export will actually pull, said out loud before it is run. */
+    const exportTermLabel = useMemo(() => {
+      if (exportSemester === 'current') return 'current-term';
+      return schoolYearFilter === 'all'
+        ? `${exportSemester} (all school years)`
+        : `${exportSemester} ${schoolYearFilter}`;
+    }, [exportSemester, schoolYearFilter]);
+
     const handleExportGrades = async () => {
       const ids = [...selectedIds];
       if (!ids.length) return;
       setExporting(true);
       try {
-        const res = await enrollmentAPI.exportGrades(ids);
+        const filters = exportSemester === 'current'
+          ? {}
+          : {
+              semester: exportSemester,
+              ...(schoolYearFilter !== 'all' ? { school_year: schoolYearFilter } : {}),
+            };
+        const res = await enrollmentAPI.exportGrades(ids, filters);
         const rows = res.success ? res.data : [];
         if (!rows.length) {
-          onNotify?.('No grades recorded for their current term yet.', 'error');
+          onNotify?.(`No ${exportTermLabel} grades recorded for them yet.`, 'error');
           return;
         }
         const stamp = new Date().toISOString().slice(0, 10);
@@ -823,10 +849,10 @@ const StudentPage = ({ students, sections, courses, searchTerm, setSearchTerm, c
         <Card><CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-sm text-gray-600">
             {selectedIds.size > 0
-              ? <><span className="font-semibold text-(--dominant-red)">{selectedIds.size}</span> selected of {students.length} shown</>
+              ? <><span className="font-semibold text-(--dominant-red)">{selectedIds.size}</span> selected of {students.length} shown — exporting their {exportTermLabel} grades.</>
               : <>Showing <span className="font-semibold">{students.length}</span> student{students.length === 1 ? '' : 's'}
                   {notEnrolledCount > 0 && <> · <span className="font-semibold text-red-700">{notEnrolledCount}</span> not enrolled</>}
-                  {' '}— tick rows to export their current-term grades.</>}
+                  {' '}— tick rows to export their {exportTermLabel} grades.</>}
           </p>
           <div className="flex items-center gap-2">
             {selectedIds.size > 0 && (
@@ -848,6 +874,15 @@ const StudentPage = ({ students, sections, courses, searchTerm, setSearchTerm, c
                   : <><UserMinus className="w-4 h-4 mr-2" />Remove Section ({sectionedSelection.length})</>}
               </Button>
             )}
+            {/* Which term's grades leave the building — chosen here rather than
+                on the Semester filter above, so a student who has already moved
+                on to the next term can still have the last one exported. */}
+            <MotionDropdown
+              value={exportSemester}
+              onChange={setExportSemester}
+              options={exportSemesterOptions}
+              placeholder="Grades term"
+            />
             <Button
               onClick={handleExportGrades}
               disabled={selectedIds.size === 0 || exporting}

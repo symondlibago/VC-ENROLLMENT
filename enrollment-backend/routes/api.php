@@ -246,6 +246,9 @@ Route::middleware(['auth:sanctum', 'confine'])->group(function () {
     // account, which is what the plain auth group above would mean.
     Route::middleware('role:Admin,Cashier')->group(function () {
         Route::post('/term-payments/cancel', [DailyCollectionController::class, 'cancel']);
+        // Correcting an O.R. or an amount moves money too, so it sits behind
+        // the same desk rather than the plain auth group above.
+        Route::post('/term-payments/correct', [DailyCollectionController::class, 'update']);
     });
 
     /*
