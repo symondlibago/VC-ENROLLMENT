@@ -8,6 +8,7 @@ import CustomCalendar from '../layout/CustomCalendar';
 import DownloadExamPermit from '../layout/DownloadExamPermit';
 import DownloadCOR from '../layout/DownloadCOR';
 import PrintBalanceSlip from '../layout/PrintBalanceSlip';
+import ORInput from '../layout/ORInput';
 import { summarizeAccount, TERMS_PER_SEMESTER } from '@/lib/accountBalance';
 
 const defaultPaymentState = {
@@ -483,7 +484,7 @@ const TermPaymentModal = ({ isOpen, onClose, studentId, onSaveSuccess, onSaveErr
                   </div>
                   <div className="md:col-span-1">
                     <Label className="block text-sm font-medium text-gray-700 mb-1">OR #</Label>
-                    <input type="text" value={termPaymentInput.or_number} onChange={(e) => handleTermPaymentInputChange('or_number', e.target.value)} className="w-full px-3 py-2 border-2 border-gray-300 rounded-md focus:border-blue-500 focus:outline-none bg-white" placeholder="e.g 12345"/>
+                    <ORInput value={termPaymentInput.or_number} onChange={(v) => handleTermPaymentInputChange('or_number', v)} />
                   </div>
                   <div className="md:col-span-1">
                     <Label className="block text-sm font-medium text-gray-700 mb-1">Amount</Label>

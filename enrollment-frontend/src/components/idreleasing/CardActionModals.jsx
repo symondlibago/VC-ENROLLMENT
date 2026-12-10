@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 
 import ModalShell, { Field, FIELD_CLASS } from './ModalShell';
 import { REPLACEMENT_REASONS, peso } from './constants';
+import ORInput from '../layout/ORInput';
 
 /**
  * Hand IDs over.
@@ -242,11 +243,11 @@ export const LostIdModal = ({ student, onClose, onConfirm, isSaving, defaultFee 
               />
             </Field>
             <Field label="O.R. number">
-              <Input
+              <ORInput
                 value={orNumber}
-                onChange={(event) => setOrNumber(event.target.value)}
+                onChange={setOrNumber}
                 placeholder="Optional"
-                className={FIELD_CLASS}
+                inputClassName={`flex-1 min-w-0 h-9 px-3 rounded-md bg-white text-sm focus:outline-none ${FIELD_CLASS}`}
               />
             </Field>
           </div>
@@ -329,11 +330,11 @@ export const ReplacementModal = ({ student, onClose, onConfirm, isSaving }) => {
             />
           </Field>
           <Field label="O.R. number">
-            <Input
+            <ORInput
               value={orNumber}
-              onChange={(event) => setOrNumber(event.target.value)}
+              onChange={setOrNumber}
               placeholder="Optional"
-              className={FIELD_CLASS}
+              inputClassName={`flex-1 min-w-0 h-9 px-3 rounded-md bg-white text-sm focus:outline-none ${FIELD_CLASS}`}
             />
           </Field>
         </div>

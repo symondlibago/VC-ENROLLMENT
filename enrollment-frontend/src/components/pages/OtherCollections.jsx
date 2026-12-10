@@ -11,6 +11,7 @@ import PickList from '@/components/ui/pick-list';
 import CustomCalendar from '@/components/layout/CustomCalendar';
 import { otherCollectionAPI } from '@/services/api';
 import SuccessAlert from '../modals/SuccessAlert';
+import ORInput from '../layout/ORInput';
 
 /**
  * The counter's other takings.
@@ -437,12 +438,12 @@ const OtherCollections = () => {
               </p>
             </div>
 
-            <Input
-              ref={orRef}
+            <ORInput
               value={orNumber}
-              onChange={(e) => setOrNumber(e.target.value)}
+              onChange={setOrNumber}
               placeholder="O.R. No."
-              className={`h-9 w-36 font-mono ${FIELD}`}
+              className="w-52"
+              inputClassName={`flex-1 min-w-0 h-9 px-3 rounded-md font-mono border text-sm ${FIELD}`}
             />
 
             <CustomCalendar
@@ -642,7 +643,12 @@ const OtherCollections = () => {
                       />
                     </td>
                     <td className="px-3 py-2">
-                      <Input value={editing.or_number} onChange={(e) => setEditing((d) => ({ ...d, or_number: e.target.value }))} className={`h-8 w-24 font-mono ${FIELD}`} />
+                      <ORInput
+                        value={editing.or_number}
+                        onChange={(v) => setEditing((d) => ({ ...d, or_number: v }))}
+                        className="w-44"
+                        inputClassName={`flex-1 min-w-0 h-8 px-2 rounded-md font-mono border text-sm ${FIELD}`}
+                      />
                     </td>
                     <td className="px-3 py-2">
                       <Input value={editing.student_name} onChange={(e) => setEditing((d) => ({ ...d, student_name: e.target.value }))} className={`h-8 uppercase ${FIELD}`} />

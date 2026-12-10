@@ -17,6 +17,7 @@ import IncDocumentModal from '../modals/IncDocumentModal';
 import CustomCalendar from '../layout/CustomCalendar';
 import HeldGradesPanel from '@/components/clearance/HeldGradesPanel';
 import { toIsoDate, todayIso } from '@/lib/dateFormat';
+import ORInput from '@/components/layout/ORInput';
 
 /**
  * INC records: every incomplete mark a student has to settle, and the desks it
@@ -202,11 +203,12 @@ const PaymentModal = ({ isOpen, onClose, student, records = [], onSubmit, isSavi
 
           <div>
             <label className="text-sm font-medium text-gray-700">O.R. Number</label>
-            <Input
+            <ORInput
               value={orNumber}
-              onChange={(e) => setOrNumber(e.target.value)}
+              onChange={setOrNumber}
               placeholder="e.g. 9613"
-              className="mt-1 h-11 text-base font-semibold border-2 border-gray-300 focus:border-red-800 focus:ring-2 focus:ring-red-800/20"
+              className="mt-1"
+              inputClassName="flex-1 min-w-0 h-11 px-3 rounded-md text-base font-semibold border-2 border-gray-300 focus:border-red-800 focus:outline-none bg-white"
             />
             <p className="text-xs text-gray-400 mt-1">Shared by every subject on this receipt.</p>
           </div>

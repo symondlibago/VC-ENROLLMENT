@@ -7,6 +7,8 @@ import {
 import { paymentAPI } from '../../services/api';
 import CustomCalendar from '../layout/CustomCalendar';
 import { buildDailyCollectionsPdf, buildDailyCollectionsWorkbook } from '@/lib/dailyCollectionsExport';
+import ORInput from '../layout/ORInput';
+import { CHANNELS, EMPTY_SPLIT, shownChannels } from '@/lib/paymentChannels';
 
 /**
  * One day at the cashier's window.
@@ -57,7 +59,7 @@ const usToISO = (us) => {
   return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
 };
 
-/** A receipt filed under a word rather than a number — an online payment. */
+/** A receipt filed under a word rather than a number — a bank payment. */
 const isLettered = (or) => {
   const text = String(or ?? '').trim();
   return text === '' || /[A-Za-z]/.test(text) || !/\d/.test(text);
@@ -67,9 +69,11 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
   const [date, setDate] = useState(todayStr());
   const [rows, setRows] = useState([]);
   const [grandTotal, setGrandTotal] = useState(0);
-  // Cash is in the drawer and gets counted; online is already in the bank and
-  // gets confirmed. The grand total alone reconciles against neither.
-  const [split, setSplit] = useState({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
+  // Cash is in the drawer and gets counted; each bank's takings are already
+  // deposited and get confirmed against that bank's own statement. The grand
+  // total alone reconciles against none of them, and one lump "online" figure
+  // cannot be checked against two banks.
+  const [split, setSplit] = useState(EMPTY_SPLIT);
   const [voided, setVoided] = useState({ count: 0, total: 0 });
   // The receipt being voided, and why. A cancellation is not undoable from
   // here, so it is never one click away.
@@ -94,12 +98,10 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
       if (res.success) {
         setRows(res.data.payments || []);
         setGrandTotal(res.data.grand_total || 0);
-        setSplit({
-          cash: res.data.cash_total || 0,
-          cashCount: res.data.cash_count || 0,
-          online: res.data.online_total || 0,
-          onlineCount: res.data.online_count || 0,
-        });
+        setSplit(Object.fromEntries(CHANNELS.flatMap((c) => [
+          [c.key, res.data[`${c.key}_total`] || 0],
+          [`${c.key}Count`, res.data[`${c.key}_count`] || 0],
+        ])));
         setVoided({ count: res.data.cancelled_count || 0, total: res.data.cancelled_total || 0 });
         setDeposit({
           amount: res.data.deposit?.amount_deposited ?? '',
@@ -109,14 +111,14 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
         setError(res.message || 'Failed to load collections.');
         setRows([]);
         setGrandTotal(0);
-        setSplit({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
+        setSplit(EMPTY_SPLIT);
         setDeposit({ amount: '', date: '' });
       }
     } catch (e) {
       setError(e.message || 'Failed to load collections.');
       setRows([]);
       setGrandTotal(0);
-      setSplit({ cash: 0, cashCount: 0, online: 0, onlineCount: 0 });
+      setSplit(EMPTY_SPLIT);
       setDeposit({ amount: '', date: '' });
     } finally {
       setLoading(false);
@@ -437,7 +439,7 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                             <td colSpan={7} className="px-6 pt-4 pb-1">
                               <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
                                 <Globe className="w-3.5 h-3.5" />
-                                Online payments — no O.R. number in the sequence
+                                Bank payments — no O.R. number in the sequence
                                 <span className="flex-1 h-px bg-gray-200" />
                               </div>
                             </td>
@@ -574,19 +576,18 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
 
                 <span className="w-px h-7 bg-gray-200" />
 
-                {/* Counted separately because they are reconciled separately */}
-                <div className="text-right">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                    Cash <span className="font-normal normal-case">({split.cashCount})</span>
-                  </p>
-                  <p className="text-sm font-bold text-gray-900 tabular-nums leading-tight">{peso(split.cash)}</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                    Online <span className="font-normal normal-case">({split.onlineCount})</span>
-                  </p>
-                  <p className="text-sm font-bold text-blue-700 tabular-nums leading-tight">{peso(split.online)}</p>
-                </div>
+                {/* Counted separately because they are reconciled separately:
+                    the drawer by counting, each bank against its statement. */}
+                {shownChannels(split).map((c) => (
+                  <div key={c.key} className="text-right">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                      {c.label} <span className="font-normal normal-case">({split[`${c.key}Count`]})</span>
+                    </p>
+                    <p className={`text-sm font-bold tabular-nums leading-tight ${c.tone}`}>
+                      {peso(split[c.key])}
+                    </p>
+                  </div>
+                ))}
 
                 <span className="w-px h-7 bg-gray-200" />
 
@@ -634,14 +635,15 @@ const DailyCollectionsModal = ({ isOpen, onClose }) => {
                           <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">
                             O.R. No.
                           </label>
-                          <input
+                          <ORInput
                             autoFocus
                             value={editing.or}
-                            onChange={(e) => setEditing((v) => ({ ...v, or: e.target.value, error: null }))}
+                            onChange={(v) => setEditing((e) => ({ ...e, or: v, error: null }))}
                             onKeyDown={(e) => { if (e.key === 'Enter') confirmEdit(); }}
-                            placeholder="Leave blank if paid online"
-                            className="w-full h-9 px-3 text-sm font-mono border border-gray-300 rounded-lg bg-white
-                              focus:border-(--dominant-red) focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none"
+                            placeholder="Receipt number"
+                            inputClassName="flex-1 min-w-0 h-9 px-3 text-sm font-mono border border-gray-300
+                              rounded-lg bg-white focus:border-(--dominant-red) focus:ring-2
+                              focus:ring-(--dominant-red)/20 focus:outline-none"
                           />
                         </div>
                         {/* A receipt of one charge is one field, which is the

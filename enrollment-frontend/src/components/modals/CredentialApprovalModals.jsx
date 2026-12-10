@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import CustomCalendar from '../layout/CustomCalendar';
 import { STEP_LABELS, peso, priceRequest } from '@/lib/credentialOptions';
 import { toIsoDate, todayIso } from '@/lib/dateFormat';
+import ORInput from '../layout/ORInput';
 
 /**
  * The two small dialogs the credential board shares: the cashier's payment
@@ -164,11 +165,12 @@ export const CredentialPaymentModal = ({ isOpen, onClose, request, onSubmit, isS
 
           <div>
             <label className="text-sm font-medium text-gray-700">O.R. Number</label>
-            <Input
+            <ORInput
               value={orNumber}
-              onChange={(e) => { setOrNumber(e.target.value); setError(''); }}
+              onChange={(v) => { setOrNumber(v); setError(''); }}
               placeholder="e.g. 9613"
-              className={`${inputClass} mt-1 font-semibold`}
+              className="mt-1"
+              inputClassName="flex-1 min-w-0 h-10 px-3 rounded-md font-semibold border-2 border-gray-300 focus:border-red-800 focus:outline-none bg-white"
             />
           </div>
 

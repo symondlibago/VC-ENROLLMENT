@@ -59,31 +59,38 @@ class DailyCollectionController extends Controller
         $live = array_filter($rows, fn ($r) => empty($r['cancelled']));
         $voided = array_filter($rows, fn ($r) => !empty($r['cancelled']));
 
-        // Split by how the money arrived, not by what it was for. A grand
-        // total alone is the figure nobody can reconcile: only the numbered
-        // receipts are in the drawer, and the lettered ones are already in the
-        // bank, so one number has to be counted and the other confirmed.
-        $online = array_filter($live, fn ($r) => $this->isOnline($r));
-        $cash = array_filter($live, fn ($r) => !$this->isOnline($r));
+        // Split by where the money actually is, not by what it was for. A
+        // grand total alone is the figure nobody can reconcile: the numbered
+        // receipts are in the drawer and have to be counted, and each bank's
+        // takings are already deposited and have to be confirmed against that
+        // bank — which cannot be done from one lump "online" figure.
+        $byChannel = [];
+        foreach ($live as $receipt) {
+            $byChannel[$this->channel($receipt)][] = $receipt;
+        }
+
+        $totals = [];
+        foreach (self::CHANNELS as $channel) {
+            $rowsOf = $byChannel[$channel] ?? [];
+            $totals[$channel . '_total'] = round(array_sum(array_column($rowsOf, 'amount')), 2);
+            $totals[$channel . '_count'] = count($rowsOf);
+        }
 
         return response()->json([
             'success' => true,
-            'data' => [
+            'data' => array_merge([
                 'date' => $date,
                 'count' => count($live),
                 'cancelled_count' => count($voided),
                 'cancelled_total' => round(array_sum(array_column($voided, 'amount')), 2),
                 'grand_total' => round(array_sum(array_column($live, 'amount')), 2),
-                'cash_total' => round(array_sum(array_column($cash, 'amount')), 2),
-                'cash_count' => count($cash),
-                'online_total' => round(array_sum(array_column($online, 'amount')), 2),
-                'online_count' => count($online),
+            ], $totals, [
                 'payments' => array_values($rows),
                 'deposit' => [
                     'amount_deposited' => $deposit ? (float) $deposit->amount_deposited : null,
                     'deposited_date' => $deposit?->deposited_date?->format('Y-m-d'),
                 ],
-            ],
+            ]),
         ]);
     }
 
@@ -869,10 +876,42 @@ class DailyCollectionController extends Controller
     }
 
     /**
-     * Filed under a word rather than an O.R. number — an online payment.
+     * The banks the school is paid through, and the rest.
      *
-     * One test for both the ordering and the cash/online split, so the rows
-     * below the divider are exactly the rows in the online total.
+     * A bank transfer is filed under the bank's name in place of an O.R.
+     * number, so the O.R. column is also the record of where the money went.
+     * `other` catches a lettered receipt that names neither — older rows, and
+     * a bank added at the window before it is added here — so that the parts
+     * always add up to the grand total rather than quietly losing a figure.
+     */
+    public const BANKS = ['ewb', 'aub'];
+
+    public const CHANNELS = ['cash', 'ewb', 'aub', 'other'];
+
+    /**
+     * Where this receipt's money is: in the drawer, or at a named bank.
+     *
+     * Read off the O.R. itself, which is the only place the cashier records
+     * it. Matched on the front of the text so "EWB 12345" counts as EWB.
+     */
+    private function channel(array $row): string
+    {
+        $or = strtoupper(trim((string) ($row['or_number'] ?? '')));
+
+        foreach (self::BANKS as $bank) {
+            if (str_starts_with($or, strtoupper($bank))) {
+                return $bank;
+            }
+        }
+
+        return $this->isOnline($row) ? 'other' : 'cash';
+    }
+
+    /**
+     * Filed under a word rather than an O.R. number — not a drawer receipt.
+     *
+     * One test for both the ordering and the split, so the rows below the
+     * divider are exactly the rows outside the cash total.
      */
     private function isOnline(array $row): bool
     {

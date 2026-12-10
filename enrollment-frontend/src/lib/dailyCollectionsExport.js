@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 
 import { loadSchoolLogo } from '@/lib/schoolLogo';
+import { shownChannels } from '@/lib/paymentChannels';
 
 /**
  * One day's collections, as a report and as a spreadsheet.
@@ -55,11 +56,11 @@ const toCells = (rows, deposit) => rows.map((r, i) => [
   i === 0 && deposit.date ? prettyDate(deposit.date) : '',
 ]);
 
-/** Cash counted, online confirmed — the two are reconciled separately. */
+/** The drawer counted, each bank confirmed against its own statement. */
 const splitLine = (split, grandTotal) => (split
-  ? `Cash (${split.cashCount}) PHP ${money(split.cash)}`
-    + `     Online (${split.onlineCount}) PHP ${money(split.online)}`
-    + `     Total PHP ${money(grandTotal)}`
+  ? shownChannels(split)
+      .map((c) => `${c.label} (${split[`${c.key}Count`] || 0}) PHP ${money(split[c.key])}`)
+      .join('     ') + `     Total PHP ${money(grandTotal)}`
   : '');
 
 export const buildDailyCollectionsPdf = async ({ date, rows, grandTotal, split, deposit }) => {
@@ -222,14 +223,14 @@ export const buildDailyCollectionsWorkbook = async ({ date, rows, grandTotal, sp
     row.getCell(8).numFmt = '#,##0.00';
   });
 
-  // Cash and online before the grand total: the two figures that are actually
-  // reconciled, one against the drawer and one against the bank.
+  // Each channel before the grand total: the figures that are actually
+  // reconciled, one against the drawer and one against each bank.
   if (split) {
-    [
-      ['CASH', split.cashCount, split.cash, 'FF111827'],
-      ['ONLINE', split.onlineCount, split.online, 'FF1D4ED8'],
-    ].forEach(([label, count, amount, colour]) => {
-      const row = sheet.addRow(['', `${label} (${count})`, '', '', '', Number(amount || 0), '', '', '']);
+    shownChannels(split).forEach(({ key, label, colour }) => {
+      const count = split[`${key}Count`] || 0;
+      const row = sheet.addRow(
+        ['', `${label.toUpperCase()} (${count})`, '', '', '', Number(split[key] || 0), '', '', ''],
+      );
       row.font = { bold: true, color: { argb: colour } };
       row.getCell(6).numFmt = '#,##0.00';
     });

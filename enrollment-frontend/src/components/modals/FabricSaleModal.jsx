@@ -9,6 +9,7 @@ import CustomCalendar from '../layout/CustomCalendar';
 import { fabricAPI } from '@/services/api';
 import { toIsoDate, todayIso } from '@/lib/dateFormat';
 import { fabricLabel, priceForMeters, pesoLabel, PRICE_PER_METER } from '@/lib/fabric';
+import ORInput from '../layout/ORInput';
 
 /**
  * The cashier's counter form: find the student, key in the metres taken of
@@ -413,11 +414,12 @@ const FabricSaleModal = ({ isOpen, onClose, onSubmit, isSaving, summary = [] }) 
                 <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
                   O.R. Number <span className="text-(--dominant-red)">*</span>
                 </label>
-                <Input
+                <ORInput
                   value={form.or_number}
-                  onChange={(e) => { set('or_number', e.target.value); setError(''); }}
+                  onChange={(v) => { set('or_number', v); setError(''); }}
                   placeholder="e.g. 9613"
-                  className={`${inputClass} mt-1.5 font-semibold`}
+                  className="mt-1.5"
+                  inputClassName="flex-1 min-w-0 h-11 px-3 rounded-md text-base font-semibold border-2 border-gray-200 focus:border-red-800 focus:outline-none bg-white"
                 />
               </div>
 

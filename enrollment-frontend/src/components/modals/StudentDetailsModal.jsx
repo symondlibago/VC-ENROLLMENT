@@ -21,6 +21,7 @@ import SuccessAlert from './SuccessAlert';
 import ValidationErrorModal from './ValidationErrorModal';
 import CustomCalendar from '../layout/CustomCalendar';
 import DownloadCOR from '../layout/DownloadCOR';
+import ORInput from '../layout/ORInput';
 
 // ... ApprovalAction Component ...
 const ApprovalAction = ({
@@ -1001,11 +1002,9 @@ const StudentDetailsModal = ({ isOpen, onClose, studentId, currentUserRole }) =>
                               <label className="block text-sm font-medium text-gray-700 mb-1">
                                 OR #
                               </label>
-                              <input
-                                type="text"
+                              <ORInput
                                 value={transactionInput.or_number}
-                                onChange={(e) => handleTransactionChange('or_number', e.target.value)}
-                                className="w-full px-3 py-2 text-gray-700 border-2 border-gray-300 rounded-md focus:border-blue-500 focus:outline-none"
+                                onChange={(v) => handleTransactionChange('or_number', v)}
                                 placeholder="00-0000-0000"
                               />
                             </div>
