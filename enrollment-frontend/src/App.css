@@ -127,6 +127,32 @@
     @apply bg-background text-foreground;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
   }
+
+  /*
+   * A hand cursor on anything clickable.
+   *
+   * Tailwind 4's preflight sets `cursor: default` on buttons, which browsers
+   * used to leave as a pointer — so every button in the app lost its hand
+   * cursor on the upgrade and nothing looked clickable any more. Put back
+   * here rather than on the Button component, because this also catches the
+   * raw <button> elements the dropdowns, tabs and pickers are built from.
+   *
+   * Disabled is excluded: a button that does nothing should not invite the
+   * click. `[aria-disabled]` is covered too, which is how Radix marks a
+   * disabled menu item while keeping it focusable.
+   */
+  button:not(:disabled):not([aria-disabled='true']),
+  [role='button']:not(:disabled):not([aria-disabled='true']),
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  button[aria-disabled='true'],
+  [role='button'][aria-disabled='true'] {
+    cursor: not-allowed;
+  }
 }
 
 @layer components {

@@ -4,12 +4,14 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CareerGuidanceController;
 use App\Http\Controllers\ProgramController;
 use App\Http\Controllers\CourseController;
 use App\Http\Controllers\SubjectController;
 use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\EnrollmentController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PastTermCorController;
 use App\Http\Controllers\SectionController;
 use App\Http\Controllers\UploadReceiptController;
 use App\Http\Controllers\SubjectChangeRequestController;
@@ -236,6 +238,11 @@ Route::middleware(['auth:sanctum', 'confine'])->group(function () {
     // Payment routes
     Route::apiResource('payments', PaymentController::class);
     Route::get('/students/{student_id}/payment', [PaymentController::class, 'getPaymentByStudent']);
+
+    // A registration for a term the student has already finished. Read-only,
+    // and no fees — see PastTermCorController for why there are none to print.
+    Route::get('/students/{student_id}/past-terms', [PastTermCorController::class, 'terms']);
+    Route::get('/students/{student_id}/past-term-cor', [PastTermCorController::class, 'show']);
     // Daily collections: term payments and INC receipts for one day, plus the
     // deposit recorded against it.
     Route::get('/term-payments/by-date', [DailyCollectionController::class, 'index']);
@@ -249,6 +256,31 @@ Route::middleware(['auth:sanctum', 'confine'])->group(function () {
         // Correcting an O.R. or an amount moves money too, so it sits behind
         // the same desk rather than the plain auth group above.
         Route::post('/term-payments/correct', [DailyCollectionController::class, 'update']);
+    });
+
+    /*
+     | Career guidance: the schools the team visits and the people met there.
+     |
+     | Marketing's own desk, shared with Admin and with the student assistant
+     | who types up what comes back from a visit. Not the enrolment desks':
+     | these are prospects, and a registrar reading them as applicants would
+     | be reading them wrong.
+     */
+    Route::middleware('role:Admin,Marketing,Student Assistant')->group(function () {
+        // Before /schools/{school}: a literal segment has to be matched
+        // before the pattern that would swallow it.
+        Route::get('/career-guidance/export', [CareerGuidanceController::class, 'export']);
+        Route::get('/career-guidance/schools', [CareerGuidanceController::class, 'index']);
+        Route::post('/career-guidance/schools', [CareerGuidanceController::class, 'store']);
+        Route::put('/career-guidance/schools/{school}', [CareerGuidanceController::class, 'update']);
+        Route::delete('/career-guidance/schools/{school}', [CareerGuidanceController::class, 'destroy']);
+
+        Route::get('/career-guidance/schools/{school}/students', [CareerGuidanceController::class, 'students']);
+        Route::post('/career-guidance/schools/{school}/students', [CareerGuidanceController::class, 'storeStudent']);
+        Route::put('/career-guidance/students/{student}', [CareerGuidanceController::class, 'updateStudent']);
+        // Ticking somebody off the to-call list, or putting them back on it.
+        Route::post('/career-guidance/students/{student}/contacted', [CareerGuidanceController::class, 'markContacted']);
+        Route::delete('/career-guidance/students/{student}', [CareerGuidanceController::class, 'destroyStudent']);
     });
 
     /*

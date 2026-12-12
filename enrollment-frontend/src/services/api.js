@@ -618,6 +618,30 @@ export const enrollmentAPI = {
     }
   },
 
+  // Terms this student has subjects on record for, newest first — what the
+  // COR button offers besides the current one.
+  getPastTerms: async (studentId) => {
+    try {
+      const response = await api.get(`/students/${studentId}/past-terms`);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to load their past terms' };
+    }
+  },
+
+  // The subjects and payments of one finished term. No fees: the assessment
+  // is rewritten at each re-enrolment, so an old term's figures are gone.
+  getPastTermCor: async (studentId, { school_year, semester }) => {
+    try {
+      const response = await api.get(`/students/${studentId}/past-term-cor`, {
+        params: { school_year, semester },
+      });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || { success: false, message: 'Failed to load that term' };
+    }
+  },
+
   getEnrolledStudents: async () => {
     try {
       const response = await api.get('/enrolled-students');
@@ -1922,4 +1946,49 @@ export const activityLogAPI = {
 
   getFilters: async () =>
     unwrap(api.get('/activity-logs/filters'), 'Failed to load the activity filters'),
+};
+
+/**
+ * The career-guidance contact book: schools visited, and who was met there.
+ *
+ * These are prospects rather than students of this school, which is why none
+ * of it goes through the enrolment endpoints.
+ */
+export const careerGuidanceAPI = {
+  getSchools: async () =>
+    unwrap(api.get('/career-guidance/schools'), 'Failed to load the schools'),
+
+  // Every school with its full list, in one call, for the exports.
+  getExport: async () =>
+    unwrap(api.get('/career-guidance/export'), 'Failed to build the export'),
+
+  createSchool: async (payload) =>
+    unwrap(api.post('/career-guidance/schools', payload), 'Failed to add the school'),
+
+  updateSchool: async (schoolId, payload) =>
+    unwrap(api.put(`/career-guidance/schools/${schoolId}`, payload), 'Failed to update the school'),
+
+  // Takes the names collected there with it.
+  deleteSchool: async (schoolId) =>
+    unwrap(api.delete(`/career-guidance/schools/${schoolId}`), 'Failed to remove the school'),
+
+  getStudents: async (schoolId) =>
+    unwrap(api.get(`/career-guidance/schools/${schoolId}/students`), 'Failed to load the list'),
+
+  addStudent: async (schoolId, payload) =>
+    unwrap(api.post(`/career-guidance/schools/${schoolId}/students`, payload), 'Failed to add them'),
+
+  updateStudent: async (studentId, payload) =>
+    unwrap(api.put(`/career-guidance/students/${studentId}`, payload), 'Failed to update them'),
+
+  // Tick somebody off the to-call list, or put them back on it. Sends the
+  // state wanted rather than "flip it", so a double tap cannot land inverted.
+  setContacted: async (studentId, contacted) =>
+    unwrap(
+      api.post(`/career-guidance/students/${studentId}/contacted`, { contacted }),
+      'Failed to update their status',
+    ),
+
+  deleteStudent: async (studentId) =>
+    unwrap(api.delete(`/career-guidance/students/${studentId}`), 'Failed to remove them'),
 };

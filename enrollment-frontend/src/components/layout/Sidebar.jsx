@@ -5,7 +5,7 @@ import {
   Home, Users, BookOpen, Calendar, Settings, ChevronLeft, ChevronRight,
   GraduationCap, FileText, BarChart3, User, CreditCard, BookUser,
   BookMarked, ClipboardList, CheckCircle, Receipt, Archive, Inbox, LogOut, FileWarning,
-  FileSignature, Shirt, ShieldCheck, Coins, ScrollText,
+  FileSignature, Shirt, ShieldCheck, Coins, ScrollText, Compass,
 } from 'lucide-react';
 import { lmsNotificationsAPI } from '../LMS/api/lmsApi';
 import { Button } from '@/components/ui/button';
@@ -150,6 +150,7 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
     { id: 'credentials', icon: FileSignature, label: 'Credential Requests', badge: null, path: '/credential-requests' },
     { id: 'uniform-fabric', icon: Shirt, label: 'Uniform Fabric', badge: null, path: '/uniform-fabric' },
     { id: 'id-releasing', icon: CreditCard, label: 'ID Releasing', badge: null, path: '/id-releasing' },
+    { id: 'career-guidance', icon: Compass, label: 'Career Guidance', badge: null, path: '/career-guidance' },
     { id: 'activity-logs', icon: ScrollText, label: 'Activity Log', badge: null, path: '/activity-logs' },
     { id: 'settings', icon: Settings, label: 'Settings', badge: null, path: '/settings' },
   ];
@@ -249,7 +250,10 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
         // no slice of it that is only this role's business. Listed here as
         // well as gated on the server, so the menu does not offer a page that
         // would answer 403.
-        const hiddenItems = ['grades', 'id-releasing', 'facultyadminstaff', 'courses', 'termpayment', 'uniform-fabric', 'other-collections', 'activity-logs'];
+        // Career guidance is marketing's contact book of prospects, not an
+        // enrolment record — an academic desk reading it as applicants would
+        // be reading it wrong. Refused on the server either way.
+        const hiddenItems = ['grades', 'id-releasing', 'facultyadminstaff', 'courses', 'termpayment', 'uniform-fabric', 'other-collections', 'activity-logs', 'career-guidance'];
         items = adminMenuItems.filter(item => !hiddenItems.includes(item.id));
         break;
       }
@@ -258,10 +262,20 @@ const Sidebar = ({ isCollapsed, setIsCollapsed, user }) => {
         items = adminMenuItems.filter(item => allowedItems.includes(item.id));
         break;
       }
-      // Hired to type up the old paper ledgers. One page, and the backend
-      // refuses their token everywhere else regardless of this menu.
+      // Hired to type up the old paper ledgers, and the sign-up sheets a
+      // guidance visit brings back. Two pages, and the backend refuses their
+      // token everywhere else regardless of this menu.
       case 'Student Assistant': {
-        const allowedItems = ['historical-payments', 'settings'];
+        const allowedItems = ['historical-payments', 'career-guidance', 'settings'];
+        items = adminMenuItems.filter(item => allowedItems.includes(item.id));
+        break;
+      }
+      // Runs the career guidance talks. The contact book is theirs to write;
+      // the dashboard and the student list are theirs to read, so they can
+      // see whether the talks turn into enrolments. The server allows them
+      // nothing but GET on those two (ConfineLimitedRoles).
+      case 'Marketing': {
+        const allowedItems = ['dashboard', 'students', 'career-guidance', 'settings'];
         items = adminMenuItems.filter(item => allowedItems.includes(item.id));
         break;
       }

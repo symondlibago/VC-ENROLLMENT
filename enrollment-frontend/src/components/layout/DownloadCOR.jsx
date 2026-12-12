@@ -1,10 +1,16 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Button } from '@/components/ui/button';
-import { Download } from 'lucide-react';
+import { Download, ChevronDown, Loader2 } from 'lucide-react';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import vineyardLogo from '../../assets/vineyard.png';
 import circleLogo from '../../assets/circlelogo.jpg';
+import { enrollmentAPI } from '@/services/api';
+import { buildPastTermCor, pastTermCorFilename } from '@/lib/pastTermCorPdf';
 
 const DownloadCOR = ({ student, subjectsWithSchedules, paymentData, termPayments = [] }) => {
 
@@ -413,11 +419,98 @@ const DownloadCOR = ({ student, subjectsWithSchedules, paymentData, termPayments
     doc.save(`COR_${student.last_name}_${student.school_year}.pdf`);
   };
 
+  /**
+   * Terms this student has already finished.
+   *
+   * Looked up once the student is known, because the answer decides whether
+   * this is a button or a menu: most students have only the term they are in,
+   * and a menu of one is worse than no menu at all.
+   */
+  const [pastTerms, setPastTerms] = useState([]);
+  const [busyTerm, setBusyTerm] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!student?.id) {
+      setPastTerms([]);
+      return undefined;
+    }
+
+    enrollmentAPI.getPastTerms(student.id)
+      .then((res) => {
+        if (!cancelled && res.success) {
+          setPastTerms((res.data || []).filter((t) => !t.current));
+        }
+      })
+      // A student whose earlier terms were never recorded is the normal case,
+      // not a failure worth telling anybody about: the menu simply does not
+      // appear and the current-term button works as it always has.
+      .catch(() => { if (!cancelled) setPastTerms([]); });
+
+    return () => { cancelled = true; };
+  }, [student?.id]);
+
+  const downloadPastTerm = useCallback(async (term) => {
+    const key = `${term.school_year}|${term.semester}`;
+    setBusyTerm(key);
+    try {
+      const res = await enrollmentAPI.getPastTermCor(student.id, term);
+      if (!res.success) return;
+      const doc = buildPastTermCor(res.data);
+      doc.save(pastTermCorFilename(res.data));
+    } catch {
+      // Nothing was written and nothing was changed; the menu stays open.
+    } finally {
+      setBusyTerm(null);
+    }
+  }, [student?.id]);
+
+  if (!pastTerms.length) {
+    return (
+      <Button onClick={generatePDF} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 h-auto">
+        <Download className="w-4 h-4 mr-2" />
+        Download COR
+      </Button>
+    );
+  }
+
   return (
-    <Button onClick={generatePDF} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 h-auto">
-      <Download className="w-4 h-4 mr-2" />
-      Download COR
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 h-auto">
+          <Download className="w-4 h-4 mr-2" />
+          Download COR
+          <ChevronDown className="w-4 h-4 ml-1 opacity-70" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64 bg-white border shadow-md">
+        <DropdownMenuItem className="cursor-pointer hover:bg-gray-100 p-2" onClick={generatePDF}>
+          Current term
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs text-gray-500 font-normal">
+          Previous terms — subjects and payments, no fees
+        </DropdownMenuLabel>
+        {pastTerms.map((term) => {
+          const key = `${term.school_year}|${term.semester}`;
+          return (
+            <DropdownMenuItem
+              key={key}
+              className="cursor-pointer hover:bg-gray-100 p-2"
+              disabled={busyTerm !== null}
+              onSelect={(e) => { e.preventDefault(); downloadPastTerm(term); }}
+            >
+              {busyTerm === key && <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />}
+              <span className="flex-1">{term.semester} {term.school_year}</span>
+              <span className="text-xs text-gray-400 ml-2">
+                {term.year} · {term.subjects} subj
+              </span>
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
 

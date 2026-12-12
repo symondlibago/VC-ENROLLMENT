@@ -133,9 +133,13 @@ const AddStaffModal = ({ isOpen, onClose, onSave, staff = null }) => {
                             officers. Reaches only what their clearance lines
                             allow, assigned under Clearance Signatories. */}
                         <SelectItem value="Staff">Staff (clearance only)</SelectItem>
-                        {/* Hired to type up the old paper ledgers. Reaches the
-                            historical payments page and nothing else. */}
+                        {/* Hired to type up the old paper ledgers, and the
+                            sign-up sheets a guidance visit brings back.
+                            Reaches those two pages and nothing else. */}
                         <SelectItem value="Student Assistant">Student Assistant</SelectItem>
+                        {/* Runs the career-guidance talks. Reaches the contact
+                            book they fill in and nothing else. */}
+                        <SelectItem value="Marketing">Marketing</SelectItem>
                          {isEditMode && staff.role === 'Admin' && <SelectItem value="Admin">Admin</SelectItem>}
                       </SelectContent>
                     </Select>

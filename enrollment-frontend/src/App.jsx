@@ -26,6 +26,7 @@ import TermPayment from './components/pages/TermPayment';
 import HistoricalPayments from './components/pages/HistoricalPayments';
 import OtherCollections from './components/pages/OtherCollections';
 import ActivityLogs from './components/pages/ActivityLogs';
+import CareerGuidance from './components/pages/CareerGuidance';
 import Settings from './components/pages/Settings';
 import LandingPage from './components/auth/LandingPage';
 import LoginPage from './components/auth/LoginPage';
@@ -277,15 +278,33 @@ function App() {
       );
     }
     
-    // Hired to type up the old paper ledgers and nothing else. The backend
-    // enforces the same limit (routes/api.php) — this only keeps the browser
-    // from offering them pages their token would be refused for anyway.
+    // Hired to type up the old paper ledgers and the sign-up sheets a career
+    // guidance visit brings back. The backend enforces the same limit
+    // (ConfineLimitedRoles) — this only keeps the browser from offering them
+    // pages their token would be refused for anyway.
     if (role === 'Student Assistant') {
       return (
         <>
           <Route path="/historical-payments" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><HistoricalPayments /></motion.div>} />
+          <Route path="/career-guidance" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><CareerGuidance /></motion.div>} />
           <Route path="/settings" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Settings /></motion.div>} />
           <Route path="*" element={<Navigate to="/historical-payments" replace />} />
+        </>
+      );
+    }
+
+    // Runs the career guidance talks. The contact book is theirs to write;
+    // the dashboard and student list are theirs to read, so they can see
+    // whether the talks turn into enrolments. The server allows them nothing
+    // but GET on those two (ConfineLimitedRoles).
+    if (role === 'Marketing') {
+      return (
+        <>
+          <Route path="/dashboard" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Dashboard user={user} /></motion.div>} />
+          <Route path="/students" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Students /></motion.div>} />
+          <Route path="/career-guidance" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><CareerGuidance /></motion.div>} />
+          <Route path="/settings" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Settings /></motion.div>} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </>
       );
     }
@@ -313,6 +332,7 @@ function App() {
         <Route path="/historical-payments" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><HistoricalPayments /></motion.div>} />
         <Route path="/other-collections" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><OtherCollections /></motion.div>} />
         <Route path="/activity-logs" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><ActivityLogs /></motion.div>} />
+        <Route path="/career-guidance" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><CareerGuidance /></motion.div>} />
         <Route path="/addingdroppingsubjects" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><AddingDroppingSubjects /></motion.div>} />
         <Route path="/shiftee" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><Shiftee /></motion.div>} />
         <Route path="/facultyadminstaff" element={<motion.div variants={pageTransitionVariants} initial="initial" animate="animate" exit="exit"><FacultyAdminStaff /></motion.div>} />

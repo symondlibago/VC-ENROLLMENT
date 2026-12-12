@@ -27,6 +27,7 @@ const ComboInput = ({
   onEnter,
   className = '',
   inputRef,
+  disabled = false,
   'aria-label': ariaLabel,
 }) => {
   const [open, setOpen] = useState(false);
@@ -100,8 +101,11 @@ const ComboInput = ({
         type="text"
         value={value}
         aria-label={ariaLabel}
+        disabled={disabled}
         onChange={(e) => { onChange(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
+        // A disabled field must not open its list — the browser blocks typing
+        // but focus can still arrive from a click or the keyboard.
+        onFocus={() => { if (!disabled) setOpen(true); }}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         // cn, not a template string: a caller passing `border-transparent`
@@ -110,6 +114,7 @@ const ComboInput = ({
         className={cn(
           'w-full px-3 py-2 pr-8 bg-white border border-gray-200 rounded-lg text-sm',
           'focus:border-(--dominant-red) focus:ring-2 focus:ring-(--dominant-red)/20 focus:outline-none',
+          disabled && 'opacity-50 cursor-not-allowed',
           className,
         )}
       />
